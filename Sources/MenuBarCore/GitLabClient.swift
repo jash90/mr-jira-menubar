@@ -51,7 +51,7 @@ public struct GitLabClient: GitLabFetching, MergeRequestLookup, Sendable {
         var comps = URLComponents()
         comps.scheme = "https"
         comps.host = host
-        comps.path = "/api/v4" + path
+        comps.percentEncodedPath = "/api/v4" + path
         comps.queryItems = query.isEmpty ? nil : query
         var req = URLRequest(url: comps.url!)
         req.setValue(token, forHTTPHeaderField: "PRIVATE-TOKEN")
@@ -94,7 +94,10 @@ public struct GitLabClient: GitLabFetching, MergeRequestLookup, Sendable {
 
     struct MRRef: Decodable {
         struct References: Decodable { let full: String }
-        struct Author: Decodable { let id: Int }
+        struct Author: Decodable {
+            let id: Int
+            let name: String?
+        }
 
         let project_id: Int
         let iid: Int
@@ -105,7 +108,11 @@ public struct GitLabClient: GitLabFetching, MergeRequestLookup, Sendable {
         let user_notes_count: Int
     }
     struct Approvals: Decodable { let approved_by: [ApprovedBy] }
-    struct ApprovedBy: Decodable {}
+    struct ApprovedBy: Decodable {
+        struct User: Decodable { let id: Int }
+
+        let user: User
+    }
     struct Note: Decodable {
         struct Author: Decodable {
             let id: Int
@@ -174,7 +181,11 @@ public struct GitLabClient: GitLabFetching, MergeRequestLookup, Sendable {
     }
 
     func fetchNotes(for mr: MRRef) async throws -> [Note] {
-        let req = request("/projects/\(mr.project_id)/merge_requests/\(mr.iid)/notes", query: [
+        try await fetchNotes(projectID: mr.project_id, iid: mr.iid)
+    }
+
+    func fetchNotes(projectID: Int, iid: Int) async throws -> [Note] {
+        let req = request("/projects/\(projectID)/merge_requests/\(iid)/notes", query: [
             .init(name: "sort", value: "desc"),
             .init(name: "order_by", value: "created_at"),
             .init(name: "per_page", value: "100"),
@@ -186,12 +197,17 @@ public struct GitLabClient: GitLabFetching, MergeRequestLookup, Sendable {
     }
 
     func fetchMyOpenMRs() async throws -> [MRRef] {
+        try await fetchAllPages("/merge_requests", query: [
+            .init(name: "scope", value: "created_by_me"),
+            .init(name: "state", value: "opened"),
+        ])
+    }
+
+    func fetchAllPages(_ path: String, query: [URLQueryItem]) async throws -> [MRRef] {
         var page = 1
         var result: [MRRef] = []
         while true {
-            let req = request("/merge_requests", query: [
-                .init(name: "scope", value: "created_by_me"),
-                .init(name: "state", value: "opened"),
+            let req = request(path, query: query + [
                 .init(name: "per_page", value: "100"),
                 .init(name: "page", value: String(page)),
             ])
@@ -207,10 +223,71 @@ public struct GitLabClient: GitLabFetching, MergeRequestLookup, Sendable {
     }
 
     func isReady(_ mr: MRRef) async throws -> Bool {
-        let req = request("/projects/\(mr.project_id)/merge_requests/\(mr.iid)/approvals", query: [])
+        try await approvers(projectID: mr.project_id, iid: mr.iid).count >= approvalThreshold
+    }
+
+    func approvers(projectID: Int, iid: Int) async throws -> [Int] {
+        let req = request("/projects/\(projectID)/merge_requests/\(iid)/approvals", query: [])
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else { throw GitLabError.badResponse }
         guard http.statusCode == 200 else { throw GitLabError.status(http.statusCode) }
-        return try JSONDecoder().decode(Approvals.self, from: data).approved_by.count >= approvalThreshold
+        return try JSONDecoder().decode(Approvals.self, from: data).approved_by.map(\.user.id)
+    }
+}
+
+extension GitLabClient: ReviewRequestFetching {
+    struct CurrentUser: Decodable { let id: Int }
+
+    static let openNonDraft: [URLQueryItem] = [
+        .init(name: "state", value: "opened"),
+        .init(name: "wip", value: "no"),
+    ]
+
+    public func currentUserID() async throws -> Int {
+        let (data, response) = try await session.data(for: request("/user", query: []))
+        guard let http = response as? HTTPURLResponse else { throw GitLabError.badResponse }
+        guard http.statusCode == 200 else { throw GitLabError.status(http.statusCode) }
+        return try JSONDecoder().decode(CurrentUser.self, from: data).id
+    }
+
+    public func reviewCandidates(reviewerID: Int?, repositories: [String]) async throws -> [ReviewCandidate] {
+        var refs: [MRRef] = []
+
+        if let reviewerID {
+            refs += try await fetchAllPages("/merge_requests", query: Self.openNonDraft + [
+                .init(name: "scope", value: "all"),
+                .init(name: "reviewer_id", value: String(reviewerID)),
+            ])
+        }
+
+        for repository in repositories {
+            do {
+                refs += try await fetchAllPages("/projects/\(Self.encodedProjectPath(repository))/merge_requests", query: Self.openNonDraft)
+            } catch {
+                NSLog("GitLabClient: repository \(repository) skipped: \(error)")
+            }
+        }
+
+        var seen = Set<String>()
+        return refs.compactMap { ref in
+            let candidate = ReviewCandidate(
+                projectID: ref.project_id, iid: ref.iid, title: ref.title, webURL: ref.web_url,
+                reference: ref.references.full, authorID: ref.author.id, authorName: ref.author.name ?? "")
+            return seen.insert(candidate.key).inserted ? candidate : nil
+        }
+    }
+
+    public func hasReview(by userID: Int, on candidate: ReviewCandidate) async throws -> Bool {
+        async let approvedBy = approvers(projectID: candidate.projectID, iid: candidate.iid)
+        async let notes = fetchNotes(projectID: candidate.projectID, iid: candidate.iid)
+        let hasApproved = try await approvedBy.contains(userID)
+        let hasCommented = try await notes.contains { !$0.system && $0.author.id == userID }
+        return hasApproved || hasCommented
+    }
+
+    static func encodedProjectPath(_ path: String) -> String {
+        let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.addingPercentEncoding(withAllowedCharacters: unreserved) ?? trimmed
     }
 }

@@ -42,7 +42,9 @@ public struct MergeRequestActivity: Equatable, Sendable {
 
     public var key: String { "\(projectID)!\(iid)" }
 
-    public var shortReference: String {
+    public var shortReference: String { Self.shortReference(reference, iid: iid) }
+
+    static func shortReference(_ reference: String, iid: Int) -> String {
         let projectPath = reference.split(separator: "!").first ?? ""
         let projectName = projectPath.split(separator: "/").last.map(String.init) ?? ""
         return "\(projectName) !\(iid)"
