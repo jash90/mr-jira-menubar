@@ -7,6 +7,12 @@ A small macOS menu bar app showing four live counters at a glance:
 - **Jira backlog** — issues assigned to me, unresolved, status `To Do` / `Backlog`
 - **Jira in progress** — issues assigned to me, unresolved, status `In Progress`
 
+It also posts macOS notifications (each can be turned off in Settings → Powiadomienia) when
+one of my GitLab MRs becomes ready to merge, or when someone else leaves code-review comments
+on it. Bots (`gitlab-runner`, `*_bot*` accounts), system notes and my own replies are ignored.
+The first refresh only records the current state, so nothing old is announced. Notifications
+need the packaged `.app` (`scripts/build-app.sh`); under `swift run` they are silently off.
+
 Hover the menu bar item for a one-line summary; click it for a breakdown with links
 that open the GitLab MR dashboard and the matching Jira filters in your browser.
 
