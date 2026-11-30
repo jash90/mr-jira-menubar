@@ -44,4 +44,12 @@ final class ClientFactoryTests: XCTestCase {
         let jiraOnly = AppConfig(jiraHost: "jira.example", jiraToken: "jt")
         XCTAssertTrue(ClientFactory.makeJira(jiraOnly) is JiraClient)
     }
+
+    func testMakeGitLabPassesReviewNotesFlag() {
+        var config = AppConfig(gitlabHost: "gl.example", gitlabToken: "t")
+        XCTAssertEqual((ClientFactory.makeGitLab(config) as? GitLabClient)?.includeReviewNotes, true)
+
+        config.notifyReviewNotes = false
+        XCTAssertEqual((ClientFactory.makeGitLab(config) as? GitLabClient)?.includeReviewNotes, false)
+    }
 }

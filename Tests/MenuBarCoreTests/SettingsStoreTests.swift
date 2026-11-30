@@ -17,6 +17,22 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(store.config.isComplete)
     }
 
+    func testNotificationFlagsDefaultOnAndRoundTrip() throws {
+        let defaults = freshDefaults(#function)
+        let store = SettingsStore(secrets: InMemorySecretStore(), defaults: defaults)
+        XCTAssertTrue(store.config.notifyReadyToMerge)
+        XCTAssertTrue(store.config.notifyReviewNotes)
+
+        var c = store.config
+        c.notifyReadyToMerge = false
+        c.notifyReviewNotes = false
+        try store.save(c)
+
+        let reloaded = SettingsStore(secrets: InMemorySecretStore(), defaults: defaults)
+        XCTAssertFalse(reloaded.config.notifyReadyToMerge)
+        XCTAssertFalse(reloaded.config.notifyReviewNotes)
+    }
+
     func testSavePersistsToSecretStore() throws {
         let secrets = InMemorySecretStore()
         let store = SettingsStore(secrets: secrets, defaults: freshDefaults(#function))
