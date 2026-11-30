@@ -16,47 +16,137 @@ final class GitLabClientTests: XCTestCase {
         XCTAssertEqual(count, 8)
     }
 
-    func testReadyToMergeCountsOnlyMRsWithTwoApprovals() async throws {
-        StubURLProtocol.handler = { req in
-            let path = req.url!.path
-            if path.contains("/merge_requests/10/approvals") {
-                return .init(statusCode: 200, body: Data(#"{"approved_by":[{"user":{}},{"user":{}}]}"#.utf8))
-            }
-            if path.contains("/merge_requests/11/approvals") {
-                return .init(statusCode: 200, body: Data(#"{"approved_by":[{"user":{}}]}"#.utf8))
-            }
-            if path == "/api/v4/merge_requests" {
-                return .init(statusCode: 200, body: Data(#"[{"project_id":1,"iid":10},{"project_id":1,"iid":11}]"#.utf8))
-            }
-            return .init(statusCode: 404)
-        }
-        let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session())
-        let count = try await client.fetchReadyToMergeCount()
-        XCTAssertEqual(count, 1)
+    private static func mrJSON(iid: Int, notes: Int = 0, authorID: Int = 7) -> String {
+        #"{"id":\#(iid + 1000),"project_id":1,"iid":\#(iid),"title":"MR \#(iid)","web_url":"https://gl.example/krs/app/-/merge_requests/\#(iid)","references":{"full":"krs/app!\#(iid)"},"author":{"id":\#(authorID)},"user_notes_count":\#(notes)}"#
     }
 
-    func testReadyToMergeFollowsPaginationViaNextPageHeader() async throws {
+    private static func approvals(_ count: Int) -> Data {
+        Data(#"{"approved_by":[\#(Array(repeating: #"{"user":{}}"#, count: count).joined(separator: ","))]}"#.utf8)
+    }
+
+    func testOpenMergeRequestsMarkReadyFromApprovals() async throws {
         StubURLProtocol.handler = { req in
             let path = req.url!.path
-            if path.contains("/merge_requests/10/approvals") || path.contains("/merge_requests/11/approvals") {
-                return .init(statusCode: 200, body: Data(#"{"approved_by":[{"user":{}},{"user":{}}]}"#.utf8))
-            }
+            if path.hasSuffix("/merge_requests/10/approvals") { return .init(statusCode: 200, body: Self.approvals(2)) }
+            if path.hasSuffix("/merge_requests/11/approvals") { return .init(statusCode: 200, body: Self.approvals(1)) }
             if path == "/api/v4/merge_requests" {
-                let query = req.url!.query ?? ""
-                if query.contains("page=2") {
-                    return .init(statusCode: 200, body: Data(#"[{"project_id":1,"iid":11}]"#.utf8))
-                }
-                return .init(
-                    statusCode: 200,
-                    headers: ["X-Next-Page": "2"],
-                    body: Data(#"[{"project_id":1,"iid":10}]"#.utf8)
-                )
+                return .init(statusCode: 200, body: Data("[\(Self.mrJSON(iid: 10)),\(Self.mrJSON(iid: 11))]".utf8))
             }
             return .init(statusCode: 404)
         }
         let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session())
-        let count = try await client.fetchReadyToMergeCount()
-        XCTAssertEqual(count, 2)
+        let mrs = try await client.fetchMyOpenMergeRequests()
+        XCTAssertEqual(mrs.map(\.iid), [10, 11])
+        XCTAssertEqual(mrs.map(\.isReady), [true, false])
+        XCTAssertEqual(mrs[0].title, "MR 10")
+        XCTAssertEqual(mrs[0].webURL, URL(string: "https://gl.example/krs/app/-/merge_requests/10"))
+        XCTAssertEqual(mrs[0].reference, "krs/app!10")
+        XCTAssertEqual(mrs[0].key, "1!10")
+    }
+
+    func testOpenMergeRequestsFollowPaginationViaNextPageHeader() async throws {
+        StubURLProtocol.handler = { req in
+            let path = req.url!.path
+            if path.hasSuffix("/approvals") { return .init(statusCode: 200, body: Self.approvals(2)) }
+            if path == "/api/v4/merge_requests" {
+                if (req.url!.query ?? "").contains("page=2") {
+                    return .init(statusCode: 200, body: Data("[\(Self.mrJSON(iid: 11))]".utf8))
+                }
+                return .init(statusCode: 200, headers: ["X-Next-Page": "2"], body: Data("[\(Self.mrJSON(iid: 10))]".utf8))
+            }
+            return .init(statusCode: 404)
+        }
+        let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session())
+        let mrs = try await client.fetchMyOpenMergeRequests()
+        XCTAssertEqual(mrs.map(\.iid), [10, 11])
+        XCTAssertEqual(mrs.filter(\.isReady).count, 2)
+    }
+
+    func testReviewNotesFilterSystemSelfAndBots() async throws {
+        let notes = """
+        [
+          {"id":56,"system":true,"body":"approved this merge request","author":{"id":9,"name":"Adam N","username":"adam"}},
+          {"id":55,"system":false,"body":"my reply","author":{"id":7,"name":"Me","username":"me"}},
+          {"id":54,"system":false,"body":"## PR Reviewer Guide","author":{"id":3,"name":"runner","username":"gitlab-runner"}},
+          {"id":53,"system":false,"body":"bot text","author":{"id":4,"name":"Bot","username":"project_12_bot_abc"}},
+          {"id":52,"system":false,"body":"deps","author":{"id":5,"name":"Renovate","username":"renovate","bot":true}},
+          {"id":50,"system":false,"body":"Please rename this","author":{"id":9,"name":"Adam N","username":"adam"}}
+        ]
+        """
+        var notesQuery: String?
+        StubURLProtocol.handler = { req in
+            let path = req.url!.path
+            if path.hasSuffix("/approvals") { return .init(statusCode: 200, body: Self.approvals(0)) }
+            if path == "/api/v4/projects/1/merge_requests/10/notes" {
+                notesQuery = req.url!.query
+                return .init(statusCode: 200, body: Data(notes.utf8))
+            }
+            if path == "/api/v4/merge_requests" {
+                return .init(statusCode: 200, body: Data("[\(Self.mrJSON(iid: 10, notes: 6))]".utf8))
+            }
+            return .init(statusCode: 404)
+        }
+        let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session(), includeReviewNotes: true)
+        let mrs = try await client.fetchMyOpenMergeRequests()
+        XCTAssertEqual(mrs.first?.reviewNotes, .loaded([ReviewNote(id: 50, authorName: "Adam N", body: "Please rename this")]))
+        XCTAssertTrue(notesQuery?.contains("sort=desc") ?? false)
+    }
+
+    func testReviewNotesUnavailableWhenNotesRequestFails() async throws {
+        StubURLProtocol.handler = { req in
+            let path = req.url!.path
+            if path.hasSuffix("/approvals") { return .init(statusCode: 200, body: Self.approvals(2)) }
+            if path.hasSuffix("/notes") { return .init(statusCode: 500) }
+            if path == "/api/v4/merge_requests" {
+                return .init(statusCode: 200, body: Data("[\(Self.mrJSON(iid: 10, notes: 3))]".utf8))
+            }
+            return .init(statusCode: 404)
+        }
+        let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session(), includeReviewNotes: true)
+        let mrs = try await client.fetchMyOpenMergeRequests()
+        XCTAssertEqual(mrs.first?.reviewNotes, .unavailable)
+        XCTAssertEqual(mrs.first?.isReady, true)
+    }
+
+    func testReviewNotesSkippedWhenNoComments() async throws {
+        var notesRequested = false
+        StubURLProtocol.handler = { req in
+            let path = req.url!.path
+            if path.hasSuffix("/approvals") { return .init(statusCode: 200, body: Self.approvals(0)) }
+            if path.hasSuffix("/notes") { notesRequested = true; return .init(statusCode: 200, body: Data("[]".utf8)) }
+            if path == "/api/v4/merge_requests" {
+                return .init(statusCode: 200, body: Data("[\(Self.mrJSON(iid: 10, notes: 0))]".utf8))
+            }
+            return .init(statusCode: 404)
+        }
+        let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session(), includeReviewNotes: true)
+        let mrs = try await client.fetchMyOpenMergeRequests()
+        XCTAssertEqual(mrs.first?.reviewNotes, .loaded([]))
+        XCTAssertFalse(notesRequested)
+    }
+
+    func testReviewNotesDisabledByDefault() async throws {
+        var notesRequested = false
+        StubURLProtocol.handler = { req in
+            let path = req.url!.path
+            if path.hasSuffix("/approvals") { return .init(statusCode: 200, body: Self.approvals(0)) }
+            if path.hasSuffix("/notes") { notesRequested = true; return .init(statusCode: 200, body: Data("[]".utf8)) }
+            if path == "/api/v4/merge_requests" {
+                return .init(statusCode: 200, body: Data("[\(Self.mrJSON(iid: 10, notes: 4))]".utf8))
+            }
+            return .init(statusCode: 404)
+        }
+        let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session())
+        let mrs = try await client.fetchMyOpenMergeRequests()
+        XCTAssertEqual(mrs.first?.reviewNotes, .disabled)
+        XCTAssertFalse(notesRequested)
+    }
+
+    func testShortReference() {
+        let mr = MergeRequestActivity(
+            projectID: 574, iid: 846, title: "t", webURL: URL(string: "https://gl.example/x")!,
+            reference: "krs/krs-fo-mobile-app!846", isReady: false, reviewNotes: .disabled)
+        XCTAssertEqual(mr.shortReference, "krs-fo-mobile-app !846")
     }
 
     func testFetchOpenMRCountThrowsStatusOn401() async {

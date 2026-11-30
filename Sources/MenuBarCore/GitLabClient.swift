@@ -2,7 +2,7 @@ import Foundation
 
 public protocol GitLabFetching: Sendable {
     func fetchOpenMRCount() async throws -> Int
-    func fetchReadyToMergeCount() async throws -> Int
+    func fetchMyOpenMergeRequests() async throws -> [MergeRequestActivity]
 }
 
 public enum GitLabError: Error, Equatable, CustomStringConvertible {
@@ -31,12 +31,20 @@ public struct GitLabClient: GitLabFetching, MergeRequestLookup, Sendable {
     let token: String
     let session: URLSession
     let approvalThreshold: Int
+    let includeReviewNotes: Bool
 
-    public init(host: String, token: String, session: URLSession = .shared, approvalThreshold: Int = 2) {
+    public init(
+        host: String,
+        token: String,
+        session: URLSession = .shared,
+        approvalThreshold: Int = 2,
+        includeReviewNotes: Bool = false
+    ) {
         self.host = normalizedHost(host)
         self.token = token
         self.session = session
         self.approvalThreshold = approvalThreshold
+        self.includeReviewNotes = includeReviewNotes
     }
 
     func request(_ path: String, query: [URLQueryItem]) -> URLRequest {
@@ -84,20 +92,91 @@ public struct GitLabClient: GitLabFetching, MergeRequestLookup, Sendable {
         return n > 0
     }
 
-    struct MRRef: Decodable { let project_id: Int; let iid: Int }
+    struct MRRef: Decodable {
+        struct References: Decodable { let full: String }
+        struct Author: Decodable { let id: Int }
+
+        let project_id: Int
+        let iid: Int
+        let title: String
+        let web_url: URL
+        let references: References
+        let author: Author
+        let user_notes_count: Int
+    }
     struct Approvals: Decodable { let approved_by: [ApprovedBy] }
     struct ApprovedBy: Decodable {}
-
-    public func fetchReadyToMergeCount() async throws -> Int {
-        let mrs = try await fetchMyOpenMRs()
-        return try await withThrowingTaskGroup(of: Bool.self) { group in
-            for mr in mrs {
-                group.addTask { try await self.isReady(mr) }
-            }
-            var count = 0
-            for try await ready in group where ready { count += 1 }
-            return count
+    struct Note: Decodable {
+        struct Author: Decodable {
+            let id: Int
+            let name: String
+            let username: String
+            let bot: Bool?
         }
+
+        let id: Int
+        let body: String
+        let system: Bool
+        let author: Author
+    }
+
+    static let botUsernames: Set<String> = ["gitlab-runner"]
+
+    public func fetchMyOpenMergeRequests() async throws -> [MergeRequestActivity] {
+        let mrs = try await fetchMyOpenMRs()
+        let activities = try await withThrowingTaskGroup(of: (Int, MergeRequestActivity).self) { group in
+            for (index, mr) in mrs.enumerated() {
+                group.addTask { (index, try await self.activity(for: mr)) }
+            }
+            var result: [(Int, MergeRequestActivity)] = []
+            for try await item in group { result.append(item) }
+            return result
+        }
+        return activities.sorted { $0.0 < $1.0 }.map(\.1)
+    }
+
+    func activity(for mr: MRRef) async throws -> MergeRequestActivity {
+        async let ready = isReady(mr)
+        async let notes = reviewNotes(for: mr)
+        return MergeRequestActivity(
+            projectID: mr.project_id,
+            iid: mr.iid,
+            title: mr.title,
+            webURL: mr.web_url,
+            reference: mr.references.full,
+            isReady: try await ready,
+            reviewNotes: await notes)
+    }
+
+    func reviewNotes(for mr: MRRef) async -> ReviewNotes {
+        guard includeReviewNotes else { return .disabled }
+        guard mr.user_notes_count > 0 else { return .loaded([]) }
+        guard let notes = try? await fetchNotes(for: mr) else { return .unavailable }
+
+        let review = notes
+            .filter { Self.isReviewNote($0, mrAuthorID: mr.author.id) }
+            .map { ReviewNote(id: $0.id, authorName: $0.author.name, body: $0.body) }
+        return .loaded(review)
+    }
+
+    static func isReviewNote(_ note: Note, mrAuthorID: Int) -> Bool {
+        let author = note.author
+        let isBot = author.bot == true
+            || botUsernames.contains(author.username)
+            || author.username.contains("_bot")
+        return !note.system && author.id != mrAuthorID && !isBot
+    }
+
+    func fetchNotes(for mr: MRRef) async throws -> [Note] {
+        let req = request("/projects/\(mr.project_id)/merge_requests/\(mr.iid)/notes", query: [
+            .init(name: "sort", value: "desc"),
+            .init(name: "order_by", value: "created_at"),
+            .init(name: "per_page", value: "100"),
+        ])
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else { throw GitLabError.badResponse }
+        guard http.statusCode == 200 else { throw GitLabError.status(http.statusCode) }
+        return try JSONDecoder().decode([Note].self, from: data)
     }
 
     func fetchMyOpenMRs() async throws -> [MRRef] {

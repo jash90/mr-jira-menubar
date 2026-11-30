@@ -17,7 +17,15 @@ private final class MutableGitLab: GitLabFetching, @unchecked Sendable {
 
     init(open: Result<Int, Error>, ready: Result<Int, Error>) { self._open = open; self._ready = ready }
     func fetchOpenMRCount() async throws -> Int { try open.get() }
-    func fetchReadyToMergeCount() async throws -> Int { try ready.get() }
+    func fetchMyOpenMergeRequests() async throws -> [MergeRequestActivity] { readyActivities(try ready.get()) }
+}
+
+private func readyActivities(_ count: Int) -> [MergeRequestActivity] {
+    (0..<count).map { iid in
+        MergeRequestActivity(
+            projectID: 1, iid: iid, title: "MR \(iid)", webURL: URL(string: "https://gl.example/mr/\(iid)")!,
+            reference: "g/app!\(iid)", isReady: true, reviewNotes: .disabled)
+    }
 }
 
 private final class MutableJira: JiraFetching, @unchecked Sendable {
@@ -95,10 +103,46 @@ private final class GatedGitLab: GitLabFetching, @unchecked Sendable {
     let value: Int
     init(gate: Gate, value: Int) { self.gate = gate; self.value = value }
     func fetchOpenMRCount() async throws -> Int { await gate.wait(); return value }
-    func fetchReadyToMergeCount() async throws -> Int { await gate.wait(); return value }
+    func fetchMyOpenMergeRequests() async throws -> [MergeRequestActivity] { await gate.wait(); return readyActivities(value) }
 }
 
 final class StatusStoreTests: XCTestCase {
+    @MainActor
+    func testGitLabActivityCallbackFiresOnSuccessOnly() async {
+        let gl = MutableGitLab(open: .success(3), ready: .success(2))
+        let store = StatusStore(gitlabClient: gl)
+        var received: [[MergeRequestActivity]] = []
+        store.onGitLabActivity = { received.append($0) }
+
+        await store.refresh()
+        gl.open = .failure(TestError.boom)
+        await store.refresh()
+
+        XCTAssertEqual(received.count, 1)
+        XCTAssertEqual(received.first?.map(\.iid), [0, 1])
+    }
+
+    @MainActor
+    func testGitLabActivityCallbackSkippedWhenRefreshCancelled() async {
+        let firstGate = Gate()
+        let store = StatusStore(gitlabClient: GatedGitLab(gate: firstGate, value: 1))
+        var received: [[MergeRequestActivity]] = []
+        let delivered = expectation(description: "activity delivered")
+        store.onGitLabActivity = { received.append($0); delivered.fulfill() }
+
+        store.refreshNow()
+        await Task.yield()
+        let secondGate = Gate()
+        store.setClients(gitlabClient: GatedGitLab(gate: secondGate, value: 2))
+        store.restartRefresh()
+        await secondGate.open()
+        await fulfillment(of: [delivered], timeout: 2)
+        await firstGate.open()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+
+        XCTAssertEqual(received.map(\.count), [2])
+    }
+
     @MainActor
     func testSuccessPopulatesBothSources() async {
         let store = StatusStore(
