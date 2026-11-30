@@ -19,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var store: StatusStore!
     private var updateChecker: UpdateChecker!
     private var updateTimer: Timer?
+    private let notifier = MRNotifier()
+    private var notificationTracker: MRNotificationTracker?
 
     private var visibility: SourceVisibility {
         let c = settings.config
@@ -28,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         store = StatusStore()
         store.onUpdate = { [weak self] in self?.renderStatus() }
+        store.onGitLabActivity = { [weak self] in self?.notify(about: $0) }
+        notifier?.requestAuthorization()
 
         updateChecker = UpdateChecker(client: GitHubReleaseClient(), currentVersion: AppInfo.version)
         updateChecker.onUpdate = { [weak self] in self?.renderStatus() }
@@ -61,6 +65,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
+    private func notify(about mergeRequests: [MergeRequestActivity]) {
+        guard let tracker = notificationTracker else { return }
+
+        let config = settings.config
+        let wanted = tracker.events(for: mergeRequests).filter { event in
+            switch event {
+            case .readyToMerge: return config.notifyReadyToMerge
+            case .reviewNotes: return config.notifyReviewNotes
+            }
+        }
+        notifier?.deliver(wanted)
+    }
+
     private func scheduleUpdateChecks() {
         Task { await updateChecker.check() }
         updateTimer = Timer.scheduledTimer(withTimeInterval: Self.updateCheckInterval, repeats: true) { [weak self] _ in
@@ -74,6 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.jiraHost = config.jiraHost
         let githubAPIHost = GitHubClient.normalizeHost(config.githubHost)
         controller.githubWebHost = githubAPIHost == "api.github.com" ? "github.com" : githubAPIHost
+        let gitlabAccount = MRNotificationTracker.accountID(host: normalizedHost(config.gitlabHost), token: config.gitlabToken)
+        notificationTracker = config.gitlabActive ? MRNotificationTracker(account: gitlabAccount) : nil
 
         guard config.hasAnySource else {
             store.stop()

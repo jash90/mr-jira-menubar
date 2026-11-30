@@ -11,7 +11,8 @@ public enum ClientFactory {
     public static func makeGitLab(_ config: AppConfig) -> (any GitLabFetching)? {
         guard config.gitlabActive else { return nil }
 
-        return GitLabClient(host: config.gitlabHost, token: config.gitlabToken)
+        return GitLabClient(
+            host: config.gitlabHost, token: config.gitlabToken, includeReviewNotes: config.notifyReviewNotes)
     }
 
     public static func makeJira(_ config: AppConfig) -> (any JiraFetching)? {

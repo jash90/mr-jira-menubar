@@ -17,6 +17,22 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(store.config.isComplete)
     }
 
+    func testNotificationFlagsDefaultOnAndRoundTrip() throws {
+        let defaults = freshDefaults(#function)
+        let store = SettingsStore(secrets: InMemorySecretStore(), defaults: defaults)
+        XCTAssertTrue(store.config.notifyReadyToMerge)
+        XCTAssertTrue(store.config.notifyReviewNotes)
+
+        var c = store.config
+        c.notifyReadyToMerge = false
+        c.notifyReviewNotes = false
+        try store.save(c)
+
+        let reloaded = SettingsStore(secrets: InMemorySecretStore(), defaults: defaults)
+        XCTAssertFalse(reloaded.config.notifyReadyToMerge)
+        XCTAssertFalse(reloaded.config.notifyReviewNotes)
+    }
+
     func testSavePersistsToSecretStore() throws {
         let secrets = InMemorySecretStore()
         let store = SettingsStore(secrets: secrets, defaults: freshDefaults(#function))
@@ -83,17 +99,17 @@ final class SettingsStoreTests: XCTestCase {
 
     func testMigratesLegacyPlaintextItems() {
         let secrets = InMemorySecretStore([
-            "gitlabHost": "gl", "gitlabToken": "gt", "jiraHost": "jr", "jiraToken": "jt",
+            "gitlabHost": "gl", "gitlabToken": "LEGACY_GITLAB_TOKEN", "jiraHost": "jr", "jiraToken": "jt",
         ])
         let store = SettingsStore(secrets: secrets, defaults: freshDefaults(#function))
-        XCTAssertEqual(store.config.gitlabToken, "gt")
+        XCTAssertEqual(store.config.gitlabToken, "LEGACY_GITLAB_TOKEN")
         XCTAssertTrue(store.config.jiraActive)
 
         // init auto-consolidates: legacy plaintext gone, single encrypted blob written.
         XCTAssertNil(secrets.string(forKey: "gitlabToken"))
         let blob = secrets.string(forKey: "credentials")
         XCTAssertNotNil(blob)
-        XCTAssertFalse(blob!.contains("gt"))
+        XCTAssertFalse(blob!.contains("LEGACY_GITLAB_TOKEN"))
     }
 
     func testEnabledCountersDefaultAllAndPersist() throws {

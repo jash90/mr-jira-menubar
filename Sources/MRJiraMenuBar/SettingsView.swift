@@ -49,6 +49,16 @@ struct SettingsView: View {
                     .padding(6)
             }
 
+            GroupBox("Powiadomienia") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle("Gotowe do mergu", isOn: $config.notifyReadyToMerge)
+                    Toggle("Nowe uwagi z code review", isOn: $config.notifyReviewNotes)
+                }
+                .disabled(!config.gitlabEnabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(6)
+            }
+
             GroupBox("GitLab") {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle("Włącz GitLab", isOn: $config.gitlabEnabled)

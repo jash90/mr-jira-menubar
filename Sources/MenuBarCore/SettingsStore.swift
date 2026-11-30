@@ -17,6 +17,8 @@ public final class SettingsStore {
         static let gitlabEnabled = "gitlabEnabled"
         static let githubEnabled = "githubEnabled"
         static let enabledCounters = "enabledCounters"
+        static let notifyReadyToMerge = "notifyReadyToMerge"
+        static let notifyReviewNotes = "notifyReviewNotes"
     }
     private static func loadBool(_ defaults: UserDefaults, _ key: String, default fallback: Bool) -> Bool {
         defaults.object(forKey: key) == nil ? fallback : defaults.bool(forKey: key)
@@ -66,7 +68,9 @@ public final class SettingsStore {
             githubToken: stored[Key.githubToken] ?? "",
             gitlabEnabled: Self.loadBool(defaults, Flag.gitlabEnabled, default: true),
             githubEnabled: Self.loadBool(defaults, Flag.githubEnabled, default: true),
-            enabledCounters: Self.loadCounters(defaults)
+            enabledCounters: Self.loadCounters(defaults),
+            notifyReadyToMerge: Self.loadBool(defaults, Flag.notifyReadyToMerge, default: true),
+            notifyReviewNotes: Self.loadBool(defaults, Flag.notifyReviewNotes, default: true)
         )
 
         if !hadConsolidated, !stored.isEmpty {
@@ -93,6 +97,8 @@ public final class SettingsStore {
         defaults.set(newConfig.gitlabEnabled, forKey: Flag.gitlabEnabled)
         defaults.set(newConfig.githubEnabled, forKey: Flag.githubEnabled)
         defaults.set(newConfig.enabledCounters.map(\.rawValue), forKey: Flag.enabledCounters)
+        defaults.set(newConfig.notifyReadyToMerge, forKey: Flag.notifyReadyToMerge)
+        defaults.set(newConfig.notifyReviewNotes, forKey: Flag.notifyReviewNotes)
         config = newConfig
     }
 }

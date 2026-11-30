@@ -21,6 +21,8 @@ public struct AppConfig: Equatable, Sendable {
     public var gitlabEnabled: Bool
     public var githubEnabled: Bool
     public var enabledCounters: Set<StatusCounter>
+    public var notifyReadyToMerge: Bool
+    public var notifyReviewNotes: Bool
 
     public static let defaultGitLabHost = ""
     public static let defaultJiraHost = ""
@@ -35,7 +37,9 @@ public struct AppConfig: Equatable, Sendable {
         githubToken: String = "",
         gitlabEnabled: Bool = true,
         githubEnabled: Bool = true,
-        enabledCounters: Set<StatusCounter> = Set(StatusCounter.allCases)
+        enabledCounters: Set<StatusCounter> = Set(StatusCounter.allCases),
+        notifyReadyToMerge: Bool = true,
+        notifyReviewNotes: Bool = true
     ) {
         self.gitlabHost = gitlabHost
         self.gitlabToken = gitlabToken
@@ -46,6 +50,8 @@ public struct AppConfig: Equatable, Sendable {
         self.gitlabEnabled = gitlabEnabled
         self.githubEnabled = githubEnabled
         self.enabledCounters = enabledCounters
+        self.notifyReadyToMerge = notifyReadyToMerge
+        self.notifyReviewNotes = notifyReviewNotes
     }
 
     public var gitlabActive: Bool { gitlabEnabled && !gitlabHost.isEmpty && !gitlabToken.isEmpty }

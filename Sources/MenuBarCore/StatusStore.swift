@@ -45,6 +45,7 @@ public final class StatusStore {
     public private(set) var github = SourceResult<GitHubCounts>()
     public private(set) var lastRefresh: Date?
     public var onUpdate: (@MainActor () -> Void)?
+    public var onGitLabActivity: (@MainActor ([MergeRequestActivity]) -> Void)?
 
     private var gitlabClient: GitLabFetching?
     private var jiraClient: JiraFetching?
@@ -134,12 +135,14 @@ public final class StatusStore {
 
         do {
             async let open = gitlabClient.fetchOpenMRCount()
-            async let ready = gitlabClient.fetchReadyToMergeCount()
-            let counts = GitLabCounts(open: try await open, ready: try await ready)
+            async let mergeRequests = gitlabClient.fetchMyOpenMergeRequests()
+            let activity = try await mergeRequests
+            let counts = GitLabCounts(open: try await open, ready: activity.filter(\.isReady).count)
 
             if Task.isCancelled { return }
 
             gitlab = SourceResult(value: counts, error: nil, isLoading: false)
+            onGitLabActivity?(activity)
         } catch {
             if Task.isCancelled { return }
 
