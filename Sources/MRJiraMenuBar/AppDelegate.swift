@@ -91,7 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.jiraHost = config.jiraHost
         let githubAPIHost = GitHubClient.normalizeHost(config.githubHost)
         controller.githubWebHost = githubAPIHost == "api.github.com" ? "github.com" : githubAPIHost
-        notificationTracker = config.gitlabActive ? MRNotificationTracker(host: normalizedHost(config.gitlabHost)) : nil
+        let gitlabAccount = MRNotificationTracker.accountID(host: normalizedHost(config.gitlabHost), token: config.gitlabToken)
+        notificationTracker = config.gitlabActive ? MRNotificationTracker(account: gitlabAccount) : nil
 
         guard config.hasAnySource else {
             store.stop()

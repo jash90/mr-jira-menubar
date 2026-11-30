@@ -30,7 +30,10 @@ final class MRNotifier: NSObject, UNUserNotificationCenterDelegate {
             notification.body = content.body
             notification.sound = .default
             notification.userInfo = [Self.urlKey: content.url.absoluteString]
-            center.add(UNNotificationRequest(identifier: content.identifier, content: notification, trigger: nil))
+            let request = UNNotificationRequest(identifier: content.identifier, content: notification, trigger: nil)
+            center.add(request) { error in
+                if let error { NSLog("MRNotifier: \(content.identifier) not delivered: \(error.localizedDescription)") }
+            }
         }
     }
 

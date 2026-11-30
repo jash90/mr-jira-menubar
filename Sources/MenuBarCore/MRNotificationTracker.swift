@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public enum MRNotificationEvent: Equatable, Sendable {
@@ -16,15 +17,22 @@ public final class MRNotificationTracker {
     private let defaults: UserDefaults
     private let stateKey: String
 
-    public init(host: String, defaults: UserDefaults = .standard) {
+    public init(account: String, defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.stateKey = "mrNotifications.\(host)"
+        self.stateKey = "mrNotifications.\(account)"
+    }
+
+    public static func accountID(host: String, token: String) -> String {
+        let digest = SHA256.hash(data: Data(token.utf8))
+        let fingerprint = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+        return "\(host)#\(fingerprint)"
     }
 
     public func events(for mergeRequests: [MergeRequestActivity]) -> [MRNotificationEvent] {
         let previous = loadState()
         var next = State()
         next.known = Set(mergeRequests.map(\.key))
+        next.ready = previous?.ready.filter { !next.known.contains($0) } ?? []
         next.lastNoteIDs = previous?.lastNoteIDs.filter { !next.known.contains($0.key) } ?? [:]
         var events: [MRNotificationEvent] = []
 

@@ -150,13 +150,18 @@ public struct GitLabClient: GitLabFetching, MergeRequestLookup, Sendable {
 
     func reviewNotes(for mr: MRRef) async -> ReviewNotes {
         guard includeReviewNotes else { return .disabled }
-        guard mr.user_notes_count > 0 else { return .loaded([]) }
-        guard let notes = try? await fetchNotes(for: mr) else { return .unavailable }
 
-        let review = notes
-            .filter { Self.isReviewNote($0, mrAuthorID: mr.author.id) }
-            .map { ReviewNote(id: $0.id, authorName: $0.author.name, body: $0.body) }
-        return .loaded(review)
+        guard mr.user_notes_count > 0 else { return .loaded([]) }
+
+        do {
+            let review = try await fetchNotes(for: mr)
+                .filter { Self.isReviewNote($0, mrAuthorID: mr.author.id) }
+                .map { ReviewNote(id: $0.id, authorName: $0.author.name, body: $0.body) }
+            return .loaded(review)
+        } catch {
+            NSLog("GitLabClient: notes for \(mr.references.full) unavailable: \(error)")
+            return .unavailable
+        }
     }
 
     static func isReviewNote(_ note: Note, mrAuthorID: Int) -> Bool {

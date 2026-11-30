@@ -27,14 +27,16 @@ Anti-goals: a flood of stale notifications on first launch, bot noise, notificat
 - **Ready:** notify once per transition into "ready". If a push resets approvals and the MR becomes
   ready again, notify again. Title `Gotowe do mergu · <project> !<iid>`, body = MR title.
 - **Remarks:** one notification per MR per refresh, grouped by the first author:
-  `<Name>: N nowych uwag · <project> !<iid>` (or `Nowe uwagi` when several authors), body = start of
+  `<Name>: N nowych uwag · <project> !<iid>` (without the name when several authors), body = start of
   the first new remark.
 - **Ignored notes:** `system` notes, notes by the MR author (me), bots — `author.bot == true`,
   username `gitlab-runner`, or a username containing `_bot` (GitLab project/group bot accounts).
   `gitlab-runner` posts PR-Agent output as ordinary, non-system notes.
 - **Baseline:** the very first observation (no stored state, or remarks freshly enabled) is stored
-  silently. State persists in `UserDefaults`, keyed by GitLab host, so events that happened while the
-  app was closed are delivered after launch.
+  silently. State persists in `UserDefaults`, keyed by GitLab host plus a SHA-256 fingerprint of the
+  token (one state per account), so events that happened while the app was closed are delivered after
+  launch. An MR missing from one list response keeps its ready flag and last-seen note, so it is not
+  announced twice; an MR first seen after the baseline reports remarks it already has.
 - **Fail-soft:** a failing notes request for one MR does not fail the GitLab source; that MR keeps its
   previous "last seen note" and is retried next refresh. Notes are only fetched when the MR has
   `user_notes_count > 0` and remark notifications are enabled.

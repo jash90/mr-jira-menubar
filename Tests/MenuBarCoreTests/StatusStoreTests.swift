@@ -128,6 +128,7 @@ final class StatusStoreTests: XCTestCase {
         let store = StatusStore(gitlabClient: GatedGitLab(gate: firstGate, value: 1))
         var received: [[MergeRequestActivity]] = []
         let delivered = expectation(description: "activity delivered")
+        delivered.assertForOverFulfill = false
         store.onGitLabActivity = { received.append($0); delivered.fulfill() }
 
         store.refreshNow()

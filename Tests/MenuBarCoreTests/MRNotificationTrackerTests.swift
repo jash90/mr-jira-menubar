@@ -20,26 +20,26 @@ final class MRNotificationTrackerTests: XCTestCase {
     }
 
     func testFirstRunIsSilentBaseline() {
-        let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
+        let tracker = MRNotificationTracker(account: "gl", defaults: freshDefaults(#function))
         XCTAssertEqual(tracker.events(for: [mr(ready: true, notes: notes(10))]), [])
     }
 
     func testNewlyReadyMREmitsOnce() {
-        let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
+        let tracker = MRNotificationTracker(account: "gl", defaults: freshDefaults(#function))
         _ = tracker.events(for: [mr(ready: false)])
         XCTAssertEqual(tracker.events(for: [mr(ready: true)]), [.readyToMerge(mr(ready: true))])
         XCTAssertEqual(tracker.events(for: [mr(ready: true)]), [])
     }
 
     func testReadyAgainAfterApprovalReset() {
-        let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
+        let tracker = MRNotificationTracker(account: "gl", defaults: freshDefaults(#function))
         _ = tracker.events(for: [mr(ready: true)])
         XCTAssertEqual(tracker.events(for: [mr(ready: false)]), [])
         XCTAssertEqual(tracker.events(for: [mr(ready: true)]), [.readyToMerge(mr(ready: true))])
     }
 
     func testNewNotesEmittedAscendingOnlyAboveWatermark() {
-        let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
+        let tracker = MRNotificationTracker(account: "gl", defaults: freshDefaults(#function))
         _ = tracker.events(for: [mr(notes: notes(10))])
         let current = mr(notes: notes(12, 11, 10))
         let expected = [ReviewNote(id: 11, authorName: "Adam", body: "note 11"), ReviewNote(id: 12, authorName: "Adam", body: "note 12")]
@@ -48,7 +48,7 @@ final class MRNotificationTrackerTests: XCTestCase {
     }
 
     func testUnavailableKeepsWatermark() {
-        let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
+        let tracker = MRNotificationTracker(account: "gl", defaults: freshDefaults(#function))
         _ = tracker.events(for: [mr(notes: notes(10))])
         XCTAssertEqual(tracker.events(for: [mr(notes: .unavailable)]), [])
         let current = mr(notes: notes(11, 10))
@@ -56,7 +56,7 @@ final class MRNotificationTrackerTests: XCTestCase {
     }
 
     func testDisabledDropsWatermarkSoReenableIsSilent() {
-        let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
+        let tracker = MRNotificationTracker(account: "gl", defaults: freshDefaults(#function))
         _ = tracker.events(for: [mr(notes: notes(10))])
         XCTAssertEqual(tracker.events(for: [mr(notes: .disabled)]), [])
         XCTAssertEqual(tracker.events(for: [mr(notes: notes(11, 10))]), [])
@@ -65,14 +65,14 @@ final class MRNotificationTrackerTests: XCTestCase {
     }
 
     func testMRWithoutCommentsAtBaselineReportsFirstRemark() {
-        let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
+        let tracker = MRNotificationTracker(account: "gl", defaults: freshDefaults(#function))
         _ = tracker.events(for: [mr(notes: .loaded([]))])
         let current = mr(notes: notes(5))
         XCTAssertEqual(tracker.events(for: [current]), [.reviewNotes(current, [ReviewNote(id: 5, authorName: "Adam", body: "note 5")])])
     }
 
     func testNewMRAfterBaselineReportsReadyAndRemarksLeftBeforeFirstSeen() {
-        let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
+        let tracker = MRNotificationTracker(account: "gl", defaults: freshDefaults(#function))
         _ = tracker.events(for: [mr(1)])
         let newcomer = mr(2, ready: true, notes: notes(30))
         XCTAssertEqual(
@@ -80,20 +80,35 @@ final class MRNotificationTrackerTests: XCTestCase {
             [.readyToMerge(newcomer), .reviewNotes(newcomer, [ReviewNote(id: 30, authorName: "Adam", body: "note 30")])])
     }
 
-    func testStatePersistsAcrossInstancesAndIsPerHost() {
+    func testStatePersistsAcrossInstancesAndIsPerAccount() {
         let defaults = freshDefaults(#function)
-        _ = MRNotificationTracker(host: "gl", defaults: defaults).events(for: [mr(ready: false)])
+        _ = MRNotificationTracker(account: "gl", defaults: defaults).events(for: [mr(ready: false)])
         XCTAssertEqual(
-            MRNotificationTracker(host: "gl", defaults: defaults).events(for: [mr(ready: true)]),
+            MRNotificationTracker(account: "gl", defaults: defaults).events(for: [mr(ready: true)]),
             [.readyToMerge(mr(ready: true))])
-        XCTAssertEqual(MRNotificationTracker(host: "other", defaults: defaults).events(for: [mr(ready: true)]), [])
+        XCTAssertEqual(MRNotificationTracker(account: "other", defaults: defaults).events(for: [mr(ready: true)]), [])
     }
 
     func testMRMissingFromOneRefreshResumesFromItsWatermark() {
-        let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
+        let tracker = MRNotificationTracker(account: "gl", defaults: freshDefaults(#function))
         _ = tracker.events(for: [mr(1, notes: notes(10))])
         _ = tracker.events(for: [])
         let current = mr(1, notes: notes(11, 10))
         XCTAssertEqual(tracker.events(for: [current]), [.reviewNotes(current, [ReviewNote(id: 11, authorName: "Adam", body: "note 11")])])
+    }
+
+    func testReadyMRMissingFromOneRefreshIsNotAnnouncedAgain() {
+        let tracker = MRNotificationTracker(account: "gl", defaults: freshDefaults(#function))
+        _ = tracker.events(for: [mr(1, ready: true)])
+        _ = tracker.events(for: [])
+        XCTAssertEqual(tracker.events(for: [mr(1, ready: true)]), [])
+    }
+
+    func testAccountIDSeparatesTokensWithoutRevealingThem() {
+        let first = MRNotificationTracker.accountID(host: "gl.example", token: "glpat-first")
+        XCTAssertEqual(first, MRNotificationTracker.accountID(host: "gl.example", token: "glpat-first"))
+        XCTAssertNotEqual(first, MRNotificationTracker.accountID(host: "gl.example", token: "glpat-second"))
+        XCTAssertTrue(first.hasPrefix("gl.example#"))
+        XCTAssertFalse(first.contains("glpat"))
     }
 }
