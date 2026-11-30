@@ -71,11 +71,13 @@ final class MRNotificationTrackerTests: XCTestCase {
         XCTAssertEqual(tracker.events(for: [current]), [.reviewNotes(current, [ReviewNote(id: 5, authorName: "Adam", body: "note 5")])])
     }
 
-    func testNewMRAfterBaselineStartsSilentlyForNotesButReportsReady() {
+    func testNewMRAfterBaselineReportsReadyAndRemarksLeftBeforeFirstSeen() {
         let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
         _ = tracker.events(for: [mr(1)])
         let newcomer = mr(2, ready: true, notes: notes(30))
-        XCTAssertEqual(tracker.events(for: [mr(1), newcomer]), [.readyToMerge(newcomer)])
+        XCTAssertEqual(
+            tracker.events(for: [mr(1), newcomer]),
+            [.readyToMerge(newcomer), .reviewNotes(newcomer, [ReviewNote(id: 30, authorName: "Adam", body: "note 30")])])
     }
 
     func testStatePersistsAcrossInstancesAndIsPerHost() {
@@ -87,10 +89,11 @@ final class MRNotificationTrackerTests: XCTestCase {
         XCTAssertEqual(MRNotificationTracker(host: "other", defaults: defaults).events(for: [mr(ready: true)]), [])
     }
 
-    func testClosedMRsArePrunedFromState() {
+    func testMRMissingFromOneRefreshResumesFromItsWatermark() {
         let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
         _ = tracker.events(for: [mr(1, notes: notes(10))])
         _ = tracker.events(for: [])
-        XCTAssertEqual(tracker.events(for: [mr(1, notes: notes(11, 10))]), [])
+        let current = mr(1, notes: notes(11, 10))
+        XCTAssertEqual(tracker.events(for: [current]), [.reviewNotes(current, [ReviewNote(id: 11, authorName: "Adam", body: "note 11")])])
     }
 }

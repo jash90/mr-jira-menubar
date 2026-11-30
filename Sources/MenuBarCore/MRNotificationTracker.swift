@@ -8,6 +8,7 @@ public enum MRNotificationEvent: Equatable, Sendable {
 @MainActor
 public final class MRNotificationTracker {
     private struct State: Codable {
+        var known: Set<String> = []
         var ready: Set<String> = []
         var lastNoteIDs: [String: Int] = [:]
     }
@@ -23,6 +24,8 @@ public final class MRNotificationTracker {
     public func events(for mergeRequests: [MergeRequestActivity]) -> [MRNotificationEvent] {
         let previous = loadState()
         var next = State()
+        next.known = Set(mergeRequests.map(\.key))
+        next.lastNoteIDs = previous?.lastNoteIDs.filter { !next.known.contains($0.key) } ?? [:]
         var events: [MRNotificationEvent] = []
 
         for mr in mergeRequests {
@@ -32,7 +35,8 @@ public final class MRNotificationTracker {
                 if let previous, !previous.ready.contains(mr.key) { events.append(.readyToMerge(mr)) }
             }
 
-            let lastSeen = previous?.lastNoteIDs[mr.key]
+            let isNewSinceLastRefresh = previous.map { !$0.known.contains(mr.key) } ?? false
+            let lastSeen = previous?.lastNoteIDs[mr.key] ?? (isNewSinceLastRefresh ? 0 : nil)
             switch mr.reviewNotes {
             case .disabled:
                 break
