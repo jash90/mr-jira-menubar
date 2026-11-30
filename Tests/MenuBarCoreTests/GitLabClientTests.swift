@@ -267,9 +267,12 @@ final class GitLabClientTests: XCTestCase {
             return .init(statusCode: 404)
         }
         let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session())
-        let candidates = try await client.reviewCandidates(reviewerID: 5, repositories: ["kan/kan-fo-mobile"])
-        XCTAssertEqual(candidates.map(\.iid).sorted(), [20, 21])
-        XCTAssertEqual(candidates.first { $0.iid == 21 }?.authorName, "Adam N")
+        let batch = try await client.reviewCandidates(reviewerID: 5, repositories: ["kan/kan-fo-mobile"])
+        XCTAssertEqual(batch.candidates.map(\.iid), [20, 21])
+        XCTAssertEqual(batch.candidates.last?.authorName, "Adam N")
+        XCTAssertEqual(batch.sources["1!20"], [.reviewer, .repository("kan/kan-fo-mobile")])
+        XCTAssertEqual(batch.sources["1!21"], [.repository("kan/kan-fo-mobile")])
+        XCTAssertEqual(batch.loadedSources, [.reviewer, .repository("kan/kan-fo-mobile")])
         XCTAssertTrue(reviewerQuery?.contains("reviewer_id=5") ?? false)
         XCTAssertTrue(reviewerQuery?.contains("scope=all") ?? false)
         XCTAssertTrue(reviewerQuery?.contains("wip=no") ?? false)
@@ -286,8 +289,9 @@ final class GitLabClientTests: XCTestCase {
             return .init(statusCode: 500)
         }
         let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session())
-        let candidates = try await client.reviewCandidates(reviewerID: nil, repositories: ["kan/typo", "kan/kan-fo-mobile"])
-        XCTAssertEqual(candidates.map(\.iid), [30])
+        let batch = try await client.reviewCandidates(reviewerID: nil, repositories: ["kan/typo", "kan/kan-fo-mobile"])
+        XCTAssertEqual(batch.candidates.map(\.iid), [30])
+        XCTAssertEqual(batch.loadedSources, [.repository("kan/kan-fo-mobile")])
     }
 
     func testHasReviewTrueWhenApprovedByMe() async throws {
@@ -313,6 +317,34 @@ final class GitLabClientTests: XCTestCase {
         let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session())
         let reviewed = try await client.hasReview(by: 5, on: Self.candidate)
         XCTAssertTrue(reviewed)
+    }
+
+    func testHasReviewReadsNotesWhenApprovalsFail() async throws {
+        StubURLProtocol.handler = { req in
+            if req.url!.path.hasSuffix("/approvals") { return .init(statusCode: 500) }
+            if req.url!.path.hasSuffix("/notes") {
+                return .init(statusCode: 200, body: Data(#"[{"id":1,"system":false,"body":"nit","author":{"id":5,"name":"Me","username":"me"}}]"#.utf8))
+            }
+            return .init(statusCode: 404)
+        }
+        let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session())
+        let reviewed = try await client.hasReview(by: 5, on: Self.candidate)
+        XCTAssertTrue(reviewed)
+    }
+
+    func testReadyCountToleratesApprovalsWithoutUser() async throws {
+        StubURLProtocol.handler = { req in
+            if req.url!.path.hasSuffix("/approvals") {
+                return .init(statusCode: 200, body: Data(#"{"approved_by":[{},{}]}"#.utf8))
+            }
+            if req.url!.path == "/api/v4/merge_requests" {
+                return .init(statusCode: 200, body: Data("[\(Self.mrJSON(iid: 10))]".utf8))
+            }
+            return .init(statusCode: 404)
+        }
+        let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session())
+        let mrs = try await client.fetchMyOpenMergeRequests()
+        XCTAssertEqual(mrs.map(\.isReady), [true])
     }
 
     func testHasReviewFalseWhenOnlyOthersAndSystemNotes() async throws {

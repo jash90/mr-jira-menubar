@@ -111,7 +111,7 @@ public struct GitLabClient: GitLabFetching, MergeRequestLookup, Sendable {
     struct ApprovedBy: Decodable {
         struct User: Decodable { let id: Int }
 
-        let user: User
+        let user: User?
     }
     struct Note: Decodable {
         struct Author: Decodable {
@@ -167,7 +167,7 @@ public struct GitLabClient: GitLabFetching, MergeRequestLookup, Sendable {
                 .map { ReviewNote(id: $0.id, authorName: $0.author.name, body: $0.body) }
             return .loaded(review)
         } catch {
-            NSLog("GitLabClient: notes for \(mr.references.full) unavailable: \(error)")
+            NSLog("%@", "GitLabClient: notes for \(mr.references.full) unavailable: \(error)")
             return .unavailable
         }
     }
@@ -223,15 +223,15 @@ public struct GitLabClient: GitLabFetching, MergeRequestLookup, Sendable {
     }
 
     func isReady(_ mr: MRRef) async throws -> Bool {
-        try await approvers(projectID: mr.project_id, iid: mr.iid).count >= approvalThreshold
+        try await approvals(projectID: mr.project_id, iid: mr.iid).count >= approvalThreshold
     }
 
-    func approvers(projectID: Int, iid: Int) async throws -> [Int] {
+    func approvals(projectID: Int, iid: Int) async throws -> [ApprovedBy] {
         let req = request("/projects/\(projectID)/merge_requests/\(iid)/approvals", query: [])
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else { throw GitLabError.badResponse }
         guard http.statusCode == 200 else { throw GitLabError.status(http.statusCode) }
-        return try JSONDecoder().decode(Approvals.self, from: data).approved_by.map(\.user.id)
+        return try JSONDecoder().decode(Approvals.self, from: data).approved_by
     }
 }
 
@@ -250,39 +250,50 @@ extension GitLabClient: ReviewRequestFetching {
         return try JSONDecoder().decode(CurrentUser.self, from: data).id
     }
 
-    public func reviewCandidates(reviewerID: Int?, repositories: [String]) async throws -> [ReviewCandidate] {
-        var refs: [MRRef] = []
+    public func reviewCandidates(reviewerID: Int?, repositories: [String]) async throws -> ReviewCandidateBatch {
+        var batch = ReviewCandidateBatch()
 
         if let reviewerID {
-            refs += try await fetchAllPages("/merge_requests", query: Self.openNonDraft + [
+            let refs = try await fetchAllPages("/merge_requests", query: Self.openNonDraft + [
                 .init(name: "scope", value: "all"),
                 .init(name: "reviewer_id", value: String(reviewerID)),
             ])
+            Self.add(refs, from: .reviewer, to: &batch)
         }
 
         for repository in repositories {
             do {
-                refs += try await fetchAllPages("/projects/\(Self.encodedProjectPath(repository))/merge_requests", query: Self.openNonDraft)
+                let path = "/projects/\(Self.encodedProjectPath(repository))/merge_requests"
+                Self.add(try await fetchAllPages(path, query: Self.openNonDraft), from: .repository(repository), to: &batch)
             } catch {
-                NSLog("GitLabClient: repository \(repository) skipped: \(error)")
+                NSLog("%@", "GitLabClient: repository \(repository) skipped: \(error)")
             }
         }
 
-        var seen = Set<String>()
-        return refs.compactMap { ref in
+        return batch
+    }
+
+    static func add(_ refs: [MRRef], from source: ReviewSource, to batch: inout ReviewCandidateBatch) {
+        batch.loadedSources.insert(source)
+        for ref in refs {
             let candidate = ReviewCandidate(
                 projectID: ref.project_id, iid: ref.iid, title: ref.title, webURL: ref.web_url,
                 reference: ref.references.full, authorID: ref.author.id, authorName: ref.author.name ?? "")
-            return seen.insert(candidate.key).inserted ? candidate : nil
+            batch.add(candidate, from: [source])
         }
     }
 
     public func hasReview(by userID: Int, on candidate: ReviewCandidate) async throws -> Bool {
-        async let approvedBy = approvers(projectID: candidate.projectID, iid: candidate.iid)
-        async let notes = fetchNotes(projectID: candidate.projectID, iid: candidate.iid)
-        let hasApproved = try await approvedBy.contains(userID)
-        let hasCommented = try await notes.contains { !$0.system && $0.author.id == userID }
-        return hasApproved || hasCommented
+        async let approvedBy = try? approvals(projectID: candidate.projectID, iid: candidate.iid)
+        async let notes = try? fetchNotes(projectID: candidate.projectID, iid: candidate.iid)
+        let hasApproved = await approvedBy?.contains { $0.user?.id == userID }
+        let hasCommented = await notes?.contains { !$0.system && $0.author.id == userID }
+
+        if hasApproved == true || hasCommented == true { return true }
+
+        guard hasApproved != nil, hasCommented != nil else { throw GitLabError.badResponse }
+
+        return false
     }
 
     static func encodedProjectPath(_ path: String) -> String {

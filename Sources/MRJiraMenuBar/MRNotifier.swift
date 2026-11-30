@@ -18,7 +18,7 @@ final class MRNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     func requestAuthorization() {
         center.requestAuthorization(options: [.alert, .sound]) { _, error in
-            if let error { NSLog("MRNotifier: authorization failed: \(error.localizedDescription)") }
+            if let error { NSLog("%@", "MRNotifier: authorization failed: \(error.localizedDescription)") }
         }
     }
 
@@ -32,7 +32,7 @@ final class MRNotifier: NSObject, UNUserNotificationCenterDelegate {
             notification.userInfo = [Self.urlKey: content.url.absoluteString]
             let request = UNNotificationRequest(identifier: content.identifier, content: notification, trigger: nil)
             center.add(request) { error in
-                if let error { NSLog("MRNotifier: \(content.identifier) not delivered: \(error.localizedDescription)") }
+                if let error { NSLog("%@", "MRNotifier: \(content.identifier) not delivered: \(error.localizedDescription)") }
             }
         }
     }

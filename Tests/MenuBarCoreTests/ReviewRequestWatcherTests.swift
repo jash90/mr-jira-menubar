@@ -7,6 +7,7 @@ private final class FakeReviewSource: ReviewRequestFetching, @unchecked Sendable
     private var _reviewed: Set<String> = []
     private var _failingChecks: Set<String> = []
     private var _lastReviewerID: Int??
+    private var _failingSources: Set<ReviewSource> = []
 
     var candidates: [ReviewCandidate] {
         get { lock.withLock { _candidates } }
@@ -21,12 +22,28 @@ private final class FakeReviewSource: ReviewRequestFetching, @unchecked Sendable
         set { lock.withLock { _failingChecks = newValue } }
     }
     var lastReviewerID: Int?? { lock.withLock { _lastReviewerID } }
+    var failingSources: Set<ReviewSource> {
+        get { lock.withLock { _failingSources } }
+        set { lock.withLock { _failingSources = newValue } }
+    }
+    var sourcesByKey: [String: Set<ReviewSource>] = [:]
 
     func currentUserID() async throws -> Int { 5 }
 
-    func reviewCandidates(reviewerID: Int?, repositories: [String]) async throws -> [ReviewCandidate] {
+    func reviewCandidates(reviewerID: Int?, repositories: [String]) async throws -> ReviewCandidateBatch {
         lock.withLock { _lastReviewerID = .some(reviewerID) }
-        return candidates
+        var requested = Set(repositories.map(ReviewSource.repository))
+
+        if reviewerID != nil { requested.insert(.reviewer) }
+
+        let loaded = requested.subtracting(failingSources)
+        var batch = ReviewCandidateBatch(loadedSources: loaded)
+        for candidate in candidates {
+            let sources = (sourcesByKey[candidate.key] ?? [.repository("kan/kan-fo-mobile")]).intersection(loaded)
+
+            if !sources.isEmpty { batch.add(candidate, from: sources) }
+        }
+        return batch
     }
 
     func hasReview(by userID: Int, on candidate: ReviewCandidate) async throws -> Bool {
@@ -52,11 +69,12 @@ final class ReviewRequestWatcherTests: XCTestCase {
 
     private func watcher(
         _ source: FakeReviewSource, _ defaults: UserDefaults, account: String = "gl",
-        asReviewer: Bool = true, now: @escaping () -> Date = Date.init
+        asReviewer: Bool = true, repositories: [String] = ["kan/kan-fo-mobile"],
+        now: @escaping () -> Date = Date.init
     ) -> ReviewRequestWatcher {
         ReviewRequestWatcher(
             client: source, account: account, asReviewer: asReviewer,
-            repositories: ["kan/kan-fo-mobile"], defaults: defaults, now: now)
+            repositories: repositories, defaults: defaults, now: now)
     }
 
     func testFirstRunIsSilentBaseline() async throws {
@@ -136,11 +154,65 @@ final class ReviewRequestWatcherTests: XCTestCase {
         source.candidates = [candidate(9)]
         let withinRetention = try await w.newRequests()
         source.candidates = []
-        now += 8 * 24 * 60 * 60
+        now += 4 * 24 * 60 * 60
+        _ = try await w.newRequests()
+        now += 4 * 24 * 60 * 60
         _ = try await w.newRequests()
         source.candidates = [candidate(9)]
         let afterRetention = try await w.newRequests()
         XCTAssertEqual(withinRetention, [])
         XCTAssertEqual(afterRetention, [candidate(9)])
+    }
+
+    func testRepositoryAddedLaterIsBaselinedSilently() async throws {
+        let defaults = freshDefaults(#function)
+        let source = FakeReviewSource()
+        source.candidates = [candidate(1)]
+        _ = try await watcher(source, defaults).newRequests()
+        source.candidates = [candidate(1), candidate(40)]
+        source.sourcesByKey = [candidate(40).key: [.repository("krs/krs-fo-appletv")]]
+        let later = watcher(source, defaults, repositories: ["kan/kan-fo-mobile", "krs/krs-fo-appletv"])
+        let afterAdding = try await later.newRequests()
+        source.candidates = [candidate(1), candidate(40), candidate(41)]
+        source.sourcesByKey[candidate(41).key] = [.repository("krs/krs-fo-appletv")]
+        let nextRefresh = try await later.newRequests()
+        XCTAssertEqual(afterAdding, [])
+        XCTAssertEqual(nextRefresh, [candidate(41)])
+    }
+
+    func testReviewerSourceEnabledLaterIsBaselinedSilently() async throws {
+        let defaults = freshDefaults(#function)
+        let source = FakeReviewSource()
+        _ = try await watcher(source, defaults, asReviewer: false).newRequests()
+        source.candidates = [candidate(50)]
+        source.sourcesByKey = [candidate(50).key: [.reviewer]]
+        let result = try await watcher(source, defaults, asReviewer: true).newRequests()
+        XCTAssertEqual(result, [])
+    }
+
+    func testRepositoryFailingOnFirstRunIsBaselinedWhenItLoads() async throws {
+        let source = FakeReviewSource()
+        let w = watcher(source, freshDefaults(#function))
+        source.failingSources = [.repository("kan/kan-fo-mobile")]
+        source.candidates = [candidate(60)]
+        _ = try await w.newRequests()
+        source.failingSources = []
+        let whenItLoads = try await w.newRequests()
+        source.candidates = [candidate(60), candidate(61)]
+        let nextRefresh = try await w.newRequests()
+        XCTAssertEqual(whenItLoads, [])
+        XCTAssertEqual(nextRefresh, [candidate(61)])
+    }
+
+    func testLongGapBetweenRunsIsSilent() async throws {
+        var now = Date(timeIntervalSince1970: 1_000_000)
+        let source = FakeReviewSource()
+        let w = watcher(source, freshDefaults(#function), now: { now })
+        source.candidates = [candidate(70)]
+        _ = try await w.newRequests()
+        now += 10 * 24 * 60 * 60
+        source.candidates = [candidate(70), candidate(71), candidate(72)]
+        let afterHoliday = try await w.newRequests()
+        XCTAssertEqual(afterHoliday, [])
     }
 }

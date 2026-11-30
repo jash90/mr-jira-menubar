@@ -4,6 +4,8 @@ import Foundation
 public final class ReviewRequestWatcher {
     private struct State: Codable {
         var seenAt: [String: Date] = [:]
+        var baselinedSources: Set<ReviewSource> = []
+        var lastRunAt: Date
     }
 
     private let client: any ReviewRequestFetching
@@ -31,24 +33,34 @@ public final class ReviewRequestWatcher {
 
     public func newRequests() async throws -> [ReviewCandidate] {
         let me = try await client.currentUserID()
-        let candidates = try await client.reviewCandidates(reviewerID: asReviewer ? me : nil, repositories: repositories)
-        let previous = loadState()
+        let batch = try await client.reviewCandidates(reviewerID: asReviewer ? me : nil, repositories: repositories)
         let refreshedAt = now()
-        var next = State()
-        next.seenAt = previous?.seenAt.filter {
-            refreshedAt.timeIntervalSince($0.value) < MRNotificationTracker.absentMRRetention
-        } ?? [:]
-        let unseen = candidates.filter { next.seenAt[$0.key] == nil && $0.authorID != me }
-        candidates.forEach { next.seenAt[$0.key] = refreshedAt }
+        let retention = MRNotificationTracker.absentMRRetention
+        let previous = loadState().flatMap { refreshedAt.timeIntervalSince($0.lastRunAt) < retention ? $0 : nil }
+        let baselined = (previous?.baselinedSources ?? []).intersection(configuredSources)
+        var next = State(lastRunAt: refreshedAt)
+        next.seenAt = previous?.seenAt.filter { refreshedAt.timeIntervalSince($0.value) < retention } ?? [:]
+        next.baselinedSources = baselined.union(batch.loadedSources)
+        let unseen = batch.candidates.filter { candidate in
+            let isFromBaselinedSource = !(batch.sources[candidate.key] ?? []).isDisjoint(with: baselined)
+            return next.seenAt[candidate.key] == nil && candidate.authorID != me && isFromBaselinedSource
+        }
+        batch.candidates.forEach { next.seenAt[$0.key] = refreshedAt }
         saveState(next)
-
-        guard previous != nil else { return [] }
 
         var requests: [ReviewCandidate] = []
         for candidate in unseen where await !hasMyReview(candidate, me: me) {
             requests.append(candidate)
         }
         return requests
+    }
+
+    private var configuredSources: Set<ReviewSource> {
+        var sources = Set(repositories.map(ReviewSource.repository))
+
+        if asReviewer { sources.insert(.reviewer) }
+
+        return sources
     }
 
     private func hasMyReview(_ candidate: ReviewCandidate, me: Int) async -> Bool {

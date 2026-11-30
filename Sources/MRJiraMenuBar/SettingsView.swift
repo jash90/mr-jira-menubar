@@ -67,6 +67,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                     TextEditor(text: $reviewRepositoriesText)
                         .font(.system(.body, design: .monospaced))
+                        .autocorrectionDisabled()
                         .frame(height: 70)
                         .overlay(RoundedRectangle(cornerRadius: 4).stroke(.separator))
                 }
