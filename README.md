@@ -10,6 +10,9 @@ A small macOS menu bar app showing four live counters at a glance:
 It also posts macOS notifications (each can be turned off in Settings → Powiadomienia) when
 one of my GitLab MRs becomes ready to merge, or when someone else leaves code-review comments
 on it. Bots (`gitlab-runner`, GitLab project/group bot accounts), system notes and my own replies are ignored.
+It can also alert about new MRs waiting for my review: open, non-draft MRs by others that I have
+not approved or commented on yet, where I am a reviewer or that live in repositories listed in
+Settings (one `group/project` per line).
 The first refresh only records the current state, so nothing old is announced. Notifications
 need the packaged `.app` (`scripts/build-app.sh`); under `swift run` they are silently off.
 

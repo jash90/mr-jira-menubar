@@ -4,6 +4,7 @@ import Foundation
 public enum MRNotificationEvent: Equatable, Sendable {
     case readyToMerge(MergeRequestActivity)
     case reviewNotes(MergeRequestActivity, [ReviewNote])
+    case reviewRequested(ReviewCandidate)
 }
 
 @MainActor

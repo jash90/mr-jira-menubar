@@ -21,7 +21,7 @@ final class GitLabClientTests: XCTestCase {
     }
 
     private static func approvals(_ count: Int) -> Data {
-        Data(#"{"approved_by":[\#(Array(repeating: #"{"user":{}}"#, count: count).joined(separator: ","))]}"#.utf8)
+        Data(#"{"approved_by":[\#(Array(repeating: #"{"user":{"id":99}}"#, count: count).joined(separator: ","))]}"#.utf8)
     }
 
     func testOpenMergeRequestsMarkReadyFromApprovals() async throws {
@@ -231,5 +231,132 @@ final class GitLabClientTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? GitLabError, .status(500))
         }
+    }
+
+    private static func candidateJSON(project: Int = 1, iid: Int, authorID: Int = 8) -> String {
+        #"{"id":\#(iid + 5000),"project_id":\#(project),"iid":\#(iid),"title":"Review \#(iid)","web_url":"https://gl.example/kan/kan-fo-mobile/-/merge_requests/\#(iid)","references":{"full":"kan/kan-fo-mobile!\#(iid)"},"author":{"id":\#(authorID),"name":"Adam N"},"user_notes_count":0}"#
+    }
+
+    private static let candidate = ReviewCandidate(
+        projectID: 1, iid: 20, title: "Review 20", webURL: URL(string: "https://gl.example/mr/20")!,
+        reference: "kan/kan-fo-mobile!20", authorID: 8, authorName: "Adam N")
+
+    func testCurrentUserIDReadsUserEndpoint() async throws {
+        StubURLProtocol.handler = { req in
+            XCTAssertEqual(req.url!.path, "/api/v4/user")
+            return .init(statusCode: 200, body: Data(#"{"id":5,"username":"me"}"#.utf8))
+        }
+        let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session())
+        let id = try await client.currentUserID()
+        XCTAssertEqual(id, 5)
+    }
+
+    func testReviewCandidatesMergeReviewerAndRepositorySourcesDeduplicated() async throws {
+        var reviewerQuery: String?
+        var repoPath: String?
+        StubURLProtocol.handler = { req in
+            if req.url!.path == "/api/v4/merge_requests" {
+                reviewerQuery = req.url!.query
+                return .init(statusCode: 200, body: Data("[\(Self.candidateJSON(iid: 20))]".utf8))
+            }
+            if req.url!.absoluteString.contains("/api/v4/projects/kan%2Fkan-fo-mobile/merge_requests") {
+                repoPath = req.url!.absoluteString
+                XCTAssertTrue(req.url!.query!.contains("wip=no"))
+                return .init(statusCode: 200, body: Data("[\(Self.candidateJSON(iid: 20)),\(Self.candidateJSON(iid: 21))]".utf8))
+            }
+            return .init(statusCode: 404)
+        }
+        let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session())
+        let batch = try await client.reviewCandidates(reviewerID: 5, repositories: ["kan/kan-fo-mobile"])
+        XCTAssertEqual(batch.candidates.map(\.iid), [20, 21])
+        XCTAssertEqual(batch.candidates.last?.authorName, "Adam N")
+        XCTAssertEqual(batch.sources["1!20"], [.reviewer, .repository("kan/kan-fo-mobile")])
+        XCTAssertEqual(batch.sources["1!21"], [.repository("kan/kan-fo-mobile")])
+        XCTAssertEqual(batch.loadedSources, [.reviewer, .repository("kan/kan-fo-mobile")])
+        XCTAssertTrue(reviewerQuery?.contains("reviewer_id=5") ?? false)
+        XCTAssertTrue(reviewerQuery?.contains("scope=all") ?? false)
+        XCTAssertTrue(reviewerQuery?.contains("wip=no") ?? false)
+        XCTAssertNotNil(repoPath)
+    }
+
+    func testReviewCandidatesSkipFailingRepository() async throws {
+        StubURLProtocol.handler = { req in
+            let url = req.url!.absoluteString
+            if url.contains("projects/kan%2Ftypo/") { return .init(statusCode: 404) }
+            if url.contains("projects/kan%2Fkan-fo-mobile/") {
+                return .init(statusCode: 200, body: Data("[\(Self.candidateJSON(iid: 30))]".utf8))
+            }
+            return .init(statusCode: 500)
+        }
+        let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session())
+        let batch = try await client.reviewCandidates(reviewerID: nil, repositories: ["kan/typo", "kan/kan-fo-mobile"])
+        XCTAssertEqual(batch.candidates.map(\.iid), [30])
+        XCTAssertEqual(batch.loadedSources, [.repository("kan/kan-fo-mobile")])
+    }
+
+    func testHasReviewTrueWhenApprovedByMe() async throws {
+        StubURLProtocol.handler = { req in
+            if req.url!.path.hasSuffix("/approvals") {
+                return .init(statusCode: 200, body: Data(#"{"approved_by":[{"user":{"id":3}},{"user":{"id":5}}]}"#.utf8))
+            }
+            return .init(statusCode: 200, body: Data("[]".utf8))
+        }
+        let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session())
+        let reviewed = try await client.hasReview(by: 5, on: Self.candidate)
+        XCTAssertTrue(reviewed)
+    }
+
+    func testHasReviewTrueWhenMyNoteExists() async throws {
+        StubURLProtocol.handler = { req in
+            if req.url!.path.hasSuffix("/approvals") { return .init(statusCode: 200, body: Self.approvals(0)) }
+            if req.url!.path == "/api/v4/projects/1/merge_requests/20/notes" {
+                return .init(statusCode: 200, body: Data(#"[{"id":1,"system":false,"body":"nit","author":{"id":5,"name":"Me","username":"me"}}]"#.utf8))
+            }
+            return .init(statusCode: 404)
+        }
+        let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session())
+        let reviewed = try await client.hasReview(by: 5, on: Self.candidate)
+        XCTAssertTrue(reviewed)
+    }
+
+    func testHasReviewReadsNotesWhenApprovalsFail() async throws {
+        StubURLProtocol.handler = { req in
+            if req.url!.path.hasSuffix("/approvals") { return .init(statusCode: 500) }
+            if req.url!.path.hasSuffix("/notes") {
+                return .init(statusCode: 200, body: Data(#"[{"id":1,"system":false,"body":"nit","author":{"id":5,"name":"Me","username":"me"}}]"#.utf8))
+            }
+            return .init(statusCode: 404)
+        }
+        let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session())
+        let reviewed = try await client.hasReview(by: 5, on: Self.candidate)
+        XCTAssertTrue(reviewed)
+    }
+
+    func testReadyCountToleratesApprovalsWithoutUser() async throws {
+        StubURLProtocol.handler = { req in
+            if req.url!.path.hasSuffix("/approvals") {
+                return .init(statusCode: 200, body: Data(#"{"approved_by":[{},{}]}"#.utf8))
+            }
+            if req.url!.path == "/api/v4/merge_requests" {
+                return .init(statusCode: 200, body: Data("[\(Self.mrJSON(iid: 10))]".utf8))
+            }
+            return .init(statusCode: 404)
+        }
+        let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session())
+        let mrs = try await client.fetchMyOpenMergeRequests()
+        XCTAssertEqual(mrs.map(\.isReady), [true])
+    }
+
+    func testHasReviewFalseWhenOnlyOthersAndSystemNotes() async throws {
+        StubURLProtocol.handler = { req in
+            if req.url!.path.hasSuffix("/approvals") { return .init(statusCode: 200, body: Self.approvals(1)) }
+            if req.url!.path.hasSuffix("/notes") {
+                return .init(statusCode: 200, body: Data(#"[{"id":1,"system":true,"body":"assigned to @me","author":{"id":5,"name":"Me","username":"me"}},{"id":2,"system":false,"body":"x","author":{"id":8,"name":"Adam","username":"adam"}}]"#.utf8))
+            }
+            return .init(statusCode: 404)
+        }
+        let client = GitLabClient(host: "gl.example", token: "tok", session: StubURLProtocol.session())
+        let reviewed = try await client.hasReview(by: 5, on: Self.candidate)
+        XCTAssertFalse(reviewed)
     }
 }

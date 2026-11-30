@@ -19,6 +19,8 @@ public final class SettingsStore {
         static let enabledCounters = "enabledCounters"
         static let notifyReadyToMerge = "notifyReadyToMerge"
         static let notifyReviewNotes = "notifyReviewNotes"
+        static let notifyReviewRequests = "notifyReviewRequests"
+        static let reviewRepositories = "reviewRepositories"
     }
     private static func loadBool(_ defaults: UserDefaults, _ key: String, default fallback: Bool) -> Bool {
         defaults.object(forKey: key) == nil ? fallback : defaults.bool(forKey: key)
@@ -70,7 +72,9 @@ public final class SettingsStore {
             githubEnabled: Self.loadBool(defaults, Flag.githubEnabled, default: true),
             enabledCounters: Self.loadCounters(defaults),
             notifyReadyToMerge: Self.loadBool(defaults, Flag.notifyReadyToMerge, default: true),
-            notifyReviewNotes: Self.loadBool(defaults, Flag.notifyReviewNotes, default: true)
+            notifyReviewNotes: Self.loadBool(defaults, Flag.notifyReviewNotes, default: true),
+            notifyReviewRequests: Self.loadBool(defaults, Flag.notifyReviewRequests, default: true),
+            reviewRepositories: defaults.stringArray(forKey: Flag.reviewRepositories) ?? []
         )
 
         if !hadConsolidated, !stored.isEmpty {
@@ -99,6 +103,8 @@ public final class SettingsStore {
         defaults.set(newConfig.enabledCounters.map(\.rawValue), forKey: Flag.enabledCounters)
         defaults.set(newConfig.notifyReadyToMerge, forKey: Flag.notifyReadyToMerge)
         defaults.set(newConfig.notifyReviewNotes, forKey: Flag.notifyReviewNotes)
+        defaults.set(newConfig.notifyReviewRequests, forKey: Flag.notifyReviewRequests)
+        defaults.set(newConfig.reviewRepositories, forKey: Flag.reviewRepositories)
         config = newConfig
     }
 }

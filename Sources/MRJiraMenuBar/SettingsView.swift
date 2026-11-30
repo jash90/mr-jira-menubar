@@ -4,6 +4,7 @@ import MenuBarCore
 struct SettingsView: View {
     @State private var config: AppConfig
     @State private var launchAtLogin: Bool
+    @State private var reviewRepositoriesText: String
     private let onSave: (AppConfig) -> Void
     private let setLaunchAtLogin: (Bool) -> Void
 
@@ -15,6 +16,7 @@ struct SettingsView: View {
     ) {
         _config = State(initialValue: config)
         _launchAtLogin = State(initialValue: launchAtLogin)
+        _reviewRepositoriesText = State(initialValue: config.reviewRepositories.joined(separator: "\n"))
         self.onSave = onSave
         self.setLaunchAtLogin = setLaunchAtLogin
     }
@@ -39,6 +41,12 @@ struct SettingsView: View {
         )
     }
 
+    private func save() {
+        var saved = config
+        saved.reviewRepositories = AppConfig.repositories(fromLines: reviewRepositoriesText)
+        onSave(saved)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Ustawienia").font(.headline)
@@ -53,6 +61,15 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle("Gotowe do mergu", isOn: $config.notifyReadyToMerge)
                     Toggle("Nowe uwagi z code review", isOn: $config.notifyReviewNotes)
+                    Toggle("Nowe MR-y, gdzie jestem reviewerem", isOn: $config.notifyReviewRequests)
+                    Text("Nowe MR-y w repozytoriach (jedno na linię, np. grupa/projekt)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    TextEditor(text: $reviewRepositoriesText)
+                        .font(.system(.body, design: .monospaced))
+                        .autocorrectionDisabled()
+                        .frame(height: 70)
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(.separator))
                 }
                 .disabled(!config.gitlabEnabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -111,7 +128,7 @@ struct SettingsView: View {
 
             HStack {
                 Spacer()
-                Button("Zapisz") { onSave(config) }
+                Button("Zapisz") { save() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!config.hasAnySource)
             }

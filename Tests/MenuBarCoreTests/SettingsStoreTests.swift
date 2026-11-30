@@ -33,6 +33,28 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(reloaded.config.notifyReviewNotes)
     }
 
+    func testReviewRequestSettingsDefaultAndRoundTrip() throws {
+        let defaults = freshDefaults(#function)
+        let store = SettingsStore(secrets: InMemorySecretStore(), defaults: defaults)
+        XCTAssertTrue(store.config.notifyReviewRequests)
+        XCTAssertEqual(store.config.reviewRepositories, [])
+
+        var c = store.config
+        c.notifyReviewRequests = false
+        c.reviewRepositories = ["kan/kan-fo-mobile", "krs/krs-fo-appletv"]
+        try store.save(c)
+
+        let reloaded = SettingsStore(secrets: InMemorySecretStore(), defaults: defaults)
+        XCTAssertFalse(reloaded.config.notifyReviewRequests)
+        XCTAssertEqual(reloaded.config.reviewRepositories, ["kan/kan-fo-mobile", "krs/krs-fo-appletv"])
+    }
+
+    func testRepositoryListParsingTrimsAndDropsEmptyLines() {
+        XCTAssertEqual(
+            AppConfig.repositories(fromLines: "  kan/kan-fo-mobile \n\n krs/krs-fo-appletv\n"),
+            ["kan/kan-fo-mobile", "krs/krs-fo-appletv"])
+    }
+
     func testSavePersistsToSecretStore() throws {
         let secrets = InMemorySecretStore()
         let store = SettingsStore(secrets: secrets, defaults: freshDefaults(#function))
