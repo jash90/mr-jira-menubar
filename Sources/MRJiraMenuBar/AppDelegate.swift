@@ -73,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch event {
             case .readyToMerge: return config.notifyReadyToMerge
             case .reviewNotes: return config.notifyReviewNotes
+            case .reviewRequested: return true
             }
         }
         notifier?.deliver(wanted)

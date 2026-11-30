@@ -54,4 +54,16 @@ final class MRNotificationContentTests: XCTestCase {
         XCTAssertEqual(content.body.count, 141)
         XCTAssertTrue(content.body.hasSuffix("…"))
     }
+
+    func testReviewRequested() {
+        let candidate = ReviewCandidate(
+            projectID: 921, iid: 1520, title: "Fix search loader",
+            webURL: URL(string: "https://gl.example/kan/kan-fo-mobile/-/merge_requests/1520")!,
+            reference: "kan/kan-fo-mobile!1520", authorID: 8, authorName: "Adam N")
+        let content = MRNotificationContent(.reviewRequested(candidate))
+        XCTAssertEqual(content.identifier, "review-921!1520")
+        XCTAssertEqual(content.title, "Do review · kan-fo-mobile !1520")
+        XCTAssertEqual(content.body, "Fix search loader — Adam N")
+        XCTAssertEqual(content.url, candidate.webURL)
+    }
 }

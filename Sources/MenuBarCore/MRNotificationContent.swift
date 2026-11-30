@@ -24,6 +24,11 @@ public struct MRNotificationContent: Equatable, Sendable {
             title = "\(byline)\(summary) · \(mr.shortReference)"
             body = Self.excerpt(first?.body ?? "")
             url = first.flatMap { URL(string: "\(mr.webURL.absoluteString)#note_\($0.id)") } ?? mr.webURL
+        case .reviewRequested(let candidate):
+            identifier = "review-\(candidate.key)"
+            title = "Do review · \(candidate.shortReference)"
+            body = "\(candidate.title) — \(candidate.authorName)"
+            url = candidate.webURL
         }
     }
 
