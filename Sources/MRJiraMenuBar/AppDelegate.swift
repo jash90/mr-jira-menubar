@@ -21,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var updateTimer: Timer?
     private let notifier = MRNotifier()
     private var notificationTracker: MRNotificationTracker?
+    private var reviewWatcher: ReviewRequestWatcher?
+    private var isCheckingReviewRequests = false
 
     private var visibility: SourceVisibility {
         let c = settings.config
@@ -66,6 +68,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func notify(about mergeRequests: [MergeRequestActivity]) {
+        checkReviewRequests()
+
         guard let tracker = notificationTracker else { return }
 
         let config = settings.config
@@ -77,6 +81,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         notifier?.deliver(wanted)
+    }
+
+    private func checkReviewRequests() {
+        guard let watcher = reviewWatcher, !isCheckingReviewRequests else { return }
+
+        isCheckingReviewRequests = true
+        Task {
+            defer { isCheckingReviewRequests = false }
+
+            do {
+                let requests = try await watcher.newRequests()
+                notifier?.deliver(requests.map(MRNotificationEvent.reviewRequested))
+            } catch {
+                NSLog("Review requests check failed: \(error)")
+            }
+        }
+    }
+
+    private func makeReviewWatcher(_ config: AppConfig, account: String) -> ReviewRequestWatcher? {
+        let wantsReviewRequests = config.notifyReviewRequests || !config.reviewRepositories.isEmpty
+
+        guard config.gitlabActive, wantsReviewRequests else { return nil }
+
+        return ReviewRequestWatcher(
+            client: GitLabClient(host: config.gitlabHost, token: config.gitlabToken),
+            account: account,
+            asReviewer: config.notifyReviewRequests,
+            repositories: config.reviewRepositories)
     }
 
     private func scheduleUpdateChecks() {
@@ -94,6 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.githubWebHost = githubAPIHost == "api.github.com" ? "github.com" : githubAPIHost
         let gitlabAccount = MRNotificationTracker.accountID(host: normalizedHost(config.gitlabHost), token: config.gitlabToken)
         notificationTracker = config.gitlabActive ? MRNotificationTracker(account: gitlabAccount) : nil
+        reviewWatcher = makeReviewWatcher(config, account: gitlabAccount)
 
         guard config.hasAnySource else {
             store.stop()
