@@ -215,4 +215,8 @@ final class ReviewRequestWatcherTests: XCTestCase {
         let afterHoliday = try await w.newRequests()
         XCTAssertEqual(afterHoliday, [])
     }
+
+    func testWatcherExposesItsAccount() {
+        XCTAssertEqual(watcher(FakeReviewSource(), freshDefaults(#function), account: "gl#abc").account, "gl#abc")
+    }
 }

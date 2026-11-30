@@ -8,6 +8,7 @@ public final class ReviewRequestWatcher {
         var lastRunAt: Date
     }
 
+    public let account: String
     private let client: any ReviewRequestFetching
     private let asReviewer: Bool
     private let repositories: [String]
@@ -23,6 +24,7 @@ public final class ReviewRequestWatcher {
         defaults: UserDefaults = .standard,
         now: @escaping () -> Date = Date.init
     ) {
+        self.account = account
         self.client = client
         self.asReviewer = asReviewer
         self.repositories = repositories

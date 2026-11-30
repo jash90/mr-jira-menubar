@@ -92,9 +92,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             do {
                 let requests = try await watcher.newRequests()
-                let isStillConfigured = watcher === reviewWatcher
+                let isSameAccount = reviewWatcher?.account == watcher.account
 
-                if isStillConfigured { notifier?.deliver(requests.map(MRNotificationEvent.reviewRequested)) }
+                if isSameAccount { notifier?.deliver(requests.map(MRNotificationEvent.reviewRequested)) }
             } catch {
                 NSLog("%@", "Review requests check failed: \(error)")
             }
