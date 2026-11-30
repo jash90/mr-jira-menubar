@@ -1,0 +1,96 @@
+import XCTest
+@testable import MenuBarCore
+
+@MainActor
+final class MRNotificationTrackerTests: XCTestCase {
+    private func freshDefaults(_ name: String) -> UserDefaults {
+        let d = UserDefaults(suiteName: name)!
+        d.removePersistentDomain(forName: name)
+        return d
+    }
+
+    private func mr(_ iid: Int = 1, ready: Bool = false, notes: ReviewNotes = .loaded([])) -> MergeRequestActivity {
+        MergeRequestActivity(
+            projectID: 9, iid: iid, title: "MR \(iid)", webURL: URL(string: "https://gl.example/mr/\(iid)")!,
+            reference: "g/app!\(iid)", isReady: ready, reviewNotes: notes)
+    }
+
+    private func notes(_ ids: Int...) -> ReviewNotes {
+        .loaded(ids.map { ReviewNote(id: $0, authorName: "Adam", body: "note \($0)") })
+    }
+
+    func testFirstRunIsSilentBaseline() {
+        let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
+        XCTAssertEqual(tracker.events(for: [mr(ready: true, notes: notes(10))]), [])
+    }
+
+    func testNewlyReadyMREmitsOnce() {
+        let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
+        _ = tracker.events(for: [mr(ready: false)])
+        XCTAssertEqual(tracker.events(for: [mr(ready: true)]), [.readyToMerge(mr(ready: true))])
+        XCTAssertEqual(tracker.events(for: [mr(ready: true)]), [])
+    }
+
+    func testReadyAgainAfterApprovalReset() {
+        let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
+        _ = tracker.events(for: [mr(ready: true)])
+        XCTAssertEqual(tracker.events(for: [mr(ready: false)]), [])
+        XCTAssertEqual(tracker.events(for: [mr(ready: true)]), [.readyToMerge(mr(ready: true))])
+    }
+
+    func testNewNotesEmittedAscendingOnlyAboveWatermark() {
+        let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
+        _ = tracker.events(for: [mr(notes: notes(10))])
+        let current = mr(notes: notes(12, 11, 10))
+        let expected = [ReviewNote(id: 11, authorName: "Adam", body: "note 11"), ReviewNote(id: 12, authorName: "Adam", body: "note 12")]
+        XCTAssertEqual(tracker.events(for: [current]), [.reviewNotes(current, expected)])
+        XCTAssertEqual(tracker.events(for: [current]), [])
+    }
+
+    func testUnavailableKeepsWatermark() {
+        let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
+        _ = tracker.events(for: [mr(notes: notes(10))])
+        XCTAssertEqual(tracker.events(for: [mr(notes: .unavailable)]), [])
+        let current = mr(notes: notes(11, 10))
+        XCTAssertEqual(tracker.events(for: [current]), [.reviewNotes(current, [ReviewNote(id: 11, authorName: "Adam", body: "note 11")])])
+    }
+
+    func testDisabledDropsWatermarkSoReenableIsSilent() {
+        let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
+        _ = tracker.events(for: [mr(notes: notes(10))])
+        XCTAssertEqual(tracker.events(for: [mr(notes: .disabled)]), [])
+        XCTAssertEqual(tracker.events(for: [mr(notes: notes(11, 10))]), [])
+        let current = mr(notes: notes(12, 11, 10))
+        XCTAssertEqual(tracker.events(for: [current]), [.reviewNotes(current, [ReviewNote(id: 12, authorName: "Adam", body: "note 12")])])
+    }
+
+    func testMRWithoutCommentsAtBaselineReportsFirstRemark() {
+        let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
+        _ = tracker.events(for: [mr(notes: .loaded([]))])
+        let current = mr(notes: notes(5))
+        XCTAssertEqual(tracker.events(for: [current]), [.reviewNotes(current, [ReviewNote(id: 5, authorName: "Adam", body: "note 5")])])
+    }
+
+    func testNewMRAfterBaselineStartsSilentlyForNotesButReportsReady() {
+        let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
+        _ = tracker.events(for: [mr(1)])
+        let newcomer = mr(2, ready: true, notes: notes(30))
+        XCTAssertEqual(tracker.events(for: [mr(1), newcomer]), [.readyToMerge(newcomer)])
+    }
+
+    func testStatePersistsAcrossInstancesAndIsPerHost() {
+        let defaults = freshDefaults(#function)
+        _ = MRNotificationTracker(host: "gl", defaults: defaults).events(for: [mr(ready: false)])
+        XCTAssertEqual(
+            MRNotificationTracker(host: "gl", defaults: defaults).events(for: [mr(ready: true)]),
+            [.readyToMerge(mr(ready: true))])
+        XCTAssertEqual(MRNotificationTracker(host: "other", defaults: defaults).events(for: [mr(ready: true)]), [])
+    }
+
+    func testClosedMRsArePrunedFromState() {
+        let tracker = MRNotificationTracker(host: "gl", defaults: freshDefaults(#function))
+        _ = tracker.events(for: [mr(1, notes: notes(10))])
+        _ = tracker.events(for: [])
+        XCTAssertEqual(tracker.events(for: [mr(1, notes: notes(11, 10))]), [])
+    }
+}
