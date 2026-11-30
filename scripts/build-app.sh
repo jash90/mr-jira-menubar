@@ -6,8 +6,8 @@ set -euo pipefail
 APP_NAME="MR Jira Menu Bar"
 EXECUTABLE="MRJiraMenuBar"
 BUNDLE_ID="com.raccoonsoftware.mrjiramenubar"
-# Overridable so the release workflow can pass the tag (VERSION=1.4.0 scripts/build-app.sh).
-VERSION="${VERSION:-1.4.0}"
+# Overridable so the release workflow can pass the tag (VERSION=1.5.0 scripts/build-app.sh).
+VERSION="${VERSION:-1.5.0}"
 SHORT_VERSION="$VERSION"
 MIN_MACOS="13.0"
 
