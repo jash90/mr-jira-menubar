@@ -8,17 +8,21 @@ public enum MRNotificationEvent: Equatable, Sendable {
 
 @MainActor
 public final class MRNotificationTracker {
+    static let absentMRRetention: TimeInterval = 7 * 24 * 60 * 60
+
     private struct State: Codable {
-        var known: Set<String> = []
+        var seenAt: [String: Date] = [:]
         var ready: Set<String> = []
         var lastNoteIDs: [String: Int] = [:]
     }
 
     private let defaults: UserDefaults
     private let stateKey: String
+    private let now: () -> Date
 
-    public init(account: String, defaults: UserDefaults = .standard) {
+    public init(account: String, defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init) {
         self.defaults = defaults
+        self.now = now
         self.stateKey = "mrNotifications.\(account)"
     }
 
@@ -30,10 +34,15 @@ public final class MRNotificationTracker {
 
     public func events(for mergeRequests: [MergeRequestActivity]) -> [MRNotificationEvent] {
         let previous = loadState()
+        let refreshedAt = now()
+        let currentKeys = Set(mergeRequests.map(\.key))
+        let retained = previous?.seenAt.filter { refreshedAt.timeIntervalSince($0.value) < Self.absentMRRetention } ?? [:]
+        let brieflyAbsent = Set(retained.keys).subtracting(currentKeys)
         var next = State()
-        next.known = Set(mergeRequests.map(\.key))
-        next.ready = previous?.ready.filter { !next.known.contains($0) } ?? []
-        next.lastNoteIDs = previous?.lastNoteIDs.filter { !next.known.contains($0.key) } ?? [:]
+        next.seenAt = retained
+        currentKeys.forEach { next.seenAt[$0] = refreshedAt }
+        next.ready = previous?.ready.intersection(brieflyAbsent) ?? []
+        next.lastNoteIDs = previous?.lastNoteIDs.filter { brieflyAbsent.contains($0.key) } ?? [:]
         var events: [MRNotificationEvent] = []
 
         for mr in mergeRequests {
@@ -43,7 +52,7 @@ public final class MRNotificationTracker {
                 if let previous, !previous.ready.contains(mr.key) { events.append(.readyToMerge(mr)) }
             }
 
-            let isNewSinceLastRefresh = previous.map { !$0.known.contains(mr.key) } ?? false
+            let isNewSinceLastRefresh = previous != nil && retained[mr.key] == nil
             let lastSeen = previous?.lastNoteIDs[mr.key] ?? (isNewSinceLastRefresh ? 0 : nil)
             switch mr.reviewNotes {
             case .disabled:

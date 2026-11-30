@@ -111,4 +111,16 @@ final class MRNotificationTrackerTests: XCTestCase {
         XCTAssertTrue(first.hasPrefix("gl.example#"))
         XCTAssertFalse(first.contains("glpat"))
     }
+
+    func testStateForgetsMRsAbsentLongerThanRetention() {
+        var now = Date(timeIntervalSince1970: 1_000_000)
+        let tracker = MRNotificationTracker(account: "gl", defaults: freshDefaults(#function), now: { now })
+        _ = tracker.events(for: [mr(1, ready: true, notes: notes(10))])
+        now += 8 * 24 * 60 * 60
+        _ = tracker.events(for: [mr(2)])
+        let reopened = mr(1, ready: true, notes: notes(10))
+        XCTAssertEqual(
+            tracker.events(for: [mr(2), reopened]),
+            [.readyToMerge(reopened), .reviewNotes(reopened, [ReviewNote(id: 10, authorName: "Adam", body: "note 10")])])
+    }
 }

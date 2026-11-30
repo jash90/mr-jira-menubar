@@ -121,6 +121,7 @@ public struct GitLabClient: GitLabFetching, MergeRequestLookup, Sendable {
     }
 
     static let botUsernames: Set<String> = ["gitlab-runner"]
+    static let botAccountPattern = #/^(project|group)_\d+_bot(_.*)?$/#
 
     public func fetchMyOpenMergeRequests() async throws -> [MergeRequestActivity] {
         let mrs = try await fetchMyOpenMRs()
@@ -168,7 +169,7 @@ public struct GitLabClient: GitLabFetching, MergeRequestLookup, Sendable {
         let author = note.author
         let isBot = author.bot == true
             || botUsernames.contains(author.username)
-            || author.username.contains("_bot")
+            || author.username.wholeMatch(of: botAccountPattern) != nil
         return !note.system && author.id != mrAuthorID && !isBot
     }
 
