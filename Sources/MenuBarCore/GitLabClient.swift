@@ -121,7 +121,7 @@ public struct GitLabClient: GitLabFetching, MergeRequestLookup, Sendable {
     }
 
     static let botUsernames: Set<String> = ["gitlab-runner"]
-    static let botAccountPattern = #/^(project|group)_\d+_bot(_.*)?$/#
+    static let botAccountPattern = #/^(project|group)_\d+_bot\d*(_.*)?$/#
 
     public func fetchMyOpenMergeRequests() async throws -> [MergeRequestActivity] {
         let mrs = try await fetchMyOpenMRs()

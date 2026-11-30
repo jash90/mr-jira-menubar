@@ -99,6 +99,7 @@ final class GitLabClientTests: XCTestCase {
         XCTAssertFalse(GitLabClient.isReviewNote(note("project_12_bot_abc"), mrAuthorID: 7))
         XCTAssertFalse(GitLabClient.isReviewNote(note("group_5_bot_9f3e"), mrAuthorID: 7))
         XCTAssertFalse(GitLabClient.isReviewNote(note("project_12_bot"), mrAuthorID: 7))
+        XCTAssertFalse(GitLabClient.isReviewNote(note("project_12_bot2"), mrAuthorID: 7))
         XCTAssertTrue(GitLabClient.isReviewNote(note("anna_botha"), mrAuthorID: 7))
         XCTAssertTrue(GitLabClient.isReviewNote(note("k_bottomley"), mrAuthorID: 7))
     }
